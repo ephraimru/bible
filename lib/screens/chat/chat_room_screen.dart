@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -25,6 +27,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
   final _scrollController = ScrollController();
   
   bool _isSending = false;
+  StreamSubscription<List<ChatMessageModel>>? _messagesSubscription;
 
   @override
   void initState() {
@@ -34,6 +37,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
 
   @override
   void dispose() {
+    _messagesSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -54,35 +58,40 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         if (userId != null) {
           await ref.read(storageServiceProvider).joinChatRoom(room.id, userId);
         }
+      } else if (mounted) {
+        setState(() => _isLoading = false);
       }
     } catch (e) {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
+  /// Follows the room's messages (oldest first), so messages from other
+  /// people appear as they are sent.
   Future<void> _loadMessages() async {
-    try {
-      final messages = await ref.read(storageServiceProvider).getRecentChatMessages(
-            widget.roomId,
-            limit: 50,
-          );
-      
-      setState(() {
-        _messages = messages.reversed.toList();
-        _isLoading = false;
-      });
-      
-      // Scroll to bottom
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _scrollToBottom();
-      });
-    } catch (e) {
-      setState(() {
-        _isLoading = false;
-      });
-    }
+    await _messagesSubscription?.cancel();
+    _messagesSubscription =
+        ref.read(storageServiceProvider).streamChatMessages(widget.roomId).listen(
+      (messages) {
+        if (!mounted) return;
+        final hasNew = messages.length != _messages.length ||
+            (messages.isNotEmpty && messages.last.id != _messages.lastOrNull?.id);
+        setState(() {
+          _messages = messages;
+          _isLoading = false;
+        });
+        if (hasNew) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+        }
+      },
+      onError: (Object _) {
+        if (mounted) setState(() => _isLoading = false);
+      },
+    );
   }
 
   void _scrollToBottom() {
@@ -147,19 +156,22 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         createdAt: DateTime.now(),
       );
       
-      await ref.read(storageServiceProvider).createChatMessage(message);
+      final messageId = await ref.read(storageServiceProvider).createChatMessage(message);
       
       // Clear message input
       _messageController.clear();
       
-      // Add message to local list
-      setState(() {
-        _messages.add(message);
-      });
+      // Show it right away; the live stream then confirms it.
+      if (mounted && !_messages.any((m) => m.id == messageId)) {
+        setState(() {
+          _messages = [..._messages, message.copyWith(id: messageId)];
+        });
+      }
       
       // Scroll to bottom
       _scrollToBottom();
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to send message: ${e.toString()}'),
@@ -167,9 +179,11 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         ),
       );
     } finally {
-      setState(() {
-        _isSending = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isSending = false;
+        });
+      }
     }
   }
 
@@ -323,7 +337,13 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
             message: message,
             isCurrentUser: isCurrentUser,
             onLike: () async {
-              // Like message
+              if (userId == null) return;
+              final storage = ref.read(storageServiceProvider);
+              if (message.likedBy.contains(userId)) {
+                await storage.unlikeChatMessage(_room!.id, message.id, userId);
+              } else {
+                await storage.likeChatMessage(_room!.id, message.id, userId);
+              }
             },
             onFlag: () async {
               // Flag message for moderation

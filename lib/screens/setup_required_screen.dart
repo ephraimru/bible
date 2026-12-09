@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../config/supabase_config.dart';
+
 /// Shown by builds made without Supabase connection details.
 class SetupRequiredApp extends StatelessWidget {
   const SetupRequiredApp({super.key});
@@ -22,11 +24,17 @@ class SetupRequiredApp extends StatelessWidget {
                 const SizedBox(height: 24),
                 Text('Almost ready', style: Theme.of(context).textTheme.headlineMedium),
                 const SizedBox(height: 12),
-                const Text(
-                  'This copy of Faith Mission was built without a Supabase project, '
-                  'so it has nowhere to keep accounts, posts and chats.\n\n'
-                  'Build it again with your project\'s URL and anon key '
-                  '(see SUPABASE_SETUP.md in the source code):\n',
+                Text(
+                  SupabaseConfig.usesSecretKey
+                      ? 'This copy of Faith Mission was built with a secret Supabase key '
+                          '(service_role or sb_secret_...). That key unlocks all of your data, '
+                          'so it must never be inside an app.\n\n'
+                          'Build it again with the anon or publishable key instead '
+                          '(see SUPABASE_SETUP.md in the source code):\n'
+                      : 'This copy of Faith Mission was built without a Supabase project, '
+                          'so it has nowhere to keep accounts, posts and chats.\n\n'
+                          'Build it again with your project\'s URL and anon key '
+                          '(see SUPABASE_SETUP.md in the source code):\n',
                 ),
                 const SelectableText(
                   'flutter build apk --release \\\n'

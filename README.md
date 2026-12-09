@@ -1,6 +1,6 @@
 # Faith Mission App
 
-A fluid mobile faith mission app built with Flutter and Firebase. This app provides a comprehensive platform for believers to grow in their faith journey through daily Bible readings, community discussions, and spiritual growth tracking.
+A fluid mobile faith mission app built with Flutter and [Supabase](https://supabase.com). This app provides a comprehensive platform for believers to grow in their faith journey through daily Bible readings, community discussions, and spiritual growth tracking.
 
 ## Features
 
@@ -45,54 +45,31 @@ A fluid mobile faith mission app built with Flutter and Firebase. This app provi
 
 ## Getting Started
 
-### Prerequisites
-- Flutter SDK 3.0.0 or higher
-- Dart 3.0.0 or higher
-- Firebase project
-- Android Studio / Xcode
+**To set up your own copy (Supabase project, Android app, install), follow
+[SUPABASE_SETUP.md](SUPABASE_SETUP.md).** In short:
 
-### Installation
+1. Create a free Supabase project and run [`supabase/setup.sql`](supabase/setup.sql)
+   in its SQL Editor.
+2. Build the app with your project's URL and anon key:
 
-1. **Clone the repository**:
-```bash
-git clone https://github.com/ephraimru/bible.git
-cd bible
-```
-
-2. **Install dependencies**:
 ```bash
 flutter pub get
+flutter build apk --release \
+  --dart-define=SUPABASE_URL=https://YOUR-PROJECT.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=YOUR-ANON-KEY
 ```
 
-3. **Configure Firebase**:
-   - Create a Firebase project at [Firebase Console](https://console.firebase.google.com/)
-   - Add Android and iOS apps to your project
-   - Download the configuration files:
-     - `google-services.json` for Android
-     - `GoogleService-Info.plist` for iOS
-   - Place them in the respective directories
+Or let GitHub build it: add the `SUPABASE_URL` and `SUPABASE_ANON_KEY`
+repository secrets and run the **Build Android APK** workflow. The APKs
+appear under Releases.
 
-4. **Update Firebase configuration**:
-   - Run `flutterfire configure` to generate `firebase_options.dart`
-   - Or manually update the configuration in `lib/firebase_options.dart`
+To run it during development, use `flutter run` with the same two
+`--dart-define` flags.
 
-5. **Set up Firestore Security Rules**:
-   - Deploy the rules from `firestore.rules`
-   - Deploy the storage rules from `storage.rules`
-
-6. **Add Bible Data**:
-   - Import KJV Bible data into Firestore
-   - The app expects verses in the `verses` collection
-   - See the data structure in the models
-
-7. **Configure In-App Purchases**:
-   - Set up products in Google Play Console and App Store Connect
-   - Update product IDs in `lib/services/premium_service.dart`
-
-8. **Run the app**:
-```bash
-flutter run
-```
+### Prerequisites
+- Flutter SDK (stable) with Dart 3.8 or newer
+- A Supabase project (free plan is fine)
+- Android Studio or the Android SDK, to build for Android
 
 ## Project Structure
 
@@ -102,7 +79,8 @@ lib/
 ├── app.dart                     # App configuration
 ├── config/
 │   ├── theme.dart               # App theme configuration
-│   └── router.dart              # Navigation routing
+│   ├── router.dart              # Navigation routing
+│   └── supabase_config.dart     # Supabase URL and key (set at build time)
 ├── models/                      # Data models
 │   ├── user_model.dart          # User model
 │   ├── verse_model.dart         # Bible verse model
@@ -111,8 +89,10 @@ lib/
 │   ├── faith_journey_model.dart # Faith journey model
 │   └── premium_model.dart       # Premium features model
 ├── services/                    # Business logic services
-│   ├── auth_service.dart       # Authentication service
-│   ├── database_service.dart   # Firestore database service
+│   ├── auth_service.dart       # Accounts and sign-in (Supabase Auth)
+│   ├── storage_service.dart    # Data: Supabase tables + on-device storage
+│   ├── remote_table.dart       # Helper for Supabase JSON tables
+│   ├── database_service.dart   # Higher-level data operations
 │   ├── bible_service.dart      # Bible-related service
 │   ├── moderation_service.dart # Content moderation service
 │   ├── faith_journey_service.dart # Faith journey tracking
@@ -124,6 +104,7 @@ lib/
 │   │   ├── login_screen.dart
 │   │   ├── signup_screen.dart
 │   │   ├── forgot_password_screen.dart
+│   │   ├── reset_password_screen.dart
 │   │   └── welcome_screen.dart
 │   ├── home/                    # Home screens
 │   │   └── home_screen.dart
@@ -224,112 +205,32 @@ lib/
 - `politicalScore`: ML political score
 - `requiresReview`: Whether message needs moderation review
 
-## Firebase Setup
+## Data in Supabase
 
-### Collections Structure
+[`supabase/setup.sql`](supabase/setup.sql) creates everything the app needs.
+Each table keeps one of the app's models as a JSON document in a `data`
+column, next to the columns its security rules use:
 
-```
-users/
-  {userId}/
-    - email
-    - displayName
-    - photoUrl
-    - role
-    - premiumTier
-    - ...
-
-verses/
-  {verseId}/
-    - reference
-    - text
-    - book
-    - chapter
-    - verse
-    - translation
-    - ...
-
-daily_verses/
-  {date}/
-    - verse (reference)
-    - backgroundImageUrl
-    - themeColor
-    - ...
-
-blog_posts/
-  {postId}/
-    - title
-    - content
-    - authorId
-    - category
-    - status
-    - ...
-    comments/
-      {commentId}/
-        - content
-        - authorId
-        - ...
-
-chat_rooms/
-  {roomId}/
-    - name
-    - type
-    - memberIds
-    - ...
-    messages/
-      {messageId}/
-        - content
-        - senderId
-        - ...
-
-faith_journeys/
-  {userId}/
-    - currentRole
-    - consecutiveDays
-    - longestStreak
-    - versesRead
-    - ...
-
-reading_habits/
-  {userId}/
-    - preferredHours
-    - preferredDays
-    - notificationsEnabled
-    - ...
-
-subscriptions/
-  {subscriptionId}/
-    - userId
-    - plan
-    - startDate
-    - endDate
-    - isActive
-    - ...
-
-payments/
-  {paymentId}/
-    - userId
-    - amount
-    - currency
-    - status
-    - ...
-
-moderation_reports/
-  {reportId}/
-    - messageId
-    - roomId
-    - reportedBy
-    - reason
-    - status
-    - ...
-```
+| Table | What it holds | Who can see it |
+|---|---|---|
+| `profiles` | One per account, created at sign-up | Signed-in users (email addresses are never stored here) |
+| `blog_posts`, `blog_comments` | Blog | Published posts: signed-in users; drafts: the author |
+| `chat_rooms`, `chat_messages` | Chat (four starter rooms) | Signed-in users |
+| `faith_journeys`, `reading_habits`, `reading_sessions` | Each person's progress | Only that person |
+| `subscriptions`, `payments` | Premium plans | Only that person |
+| `moderation_reports` | Reported messages | The reporter, and you in the dashboard |
 
 ### Security Rules
 
-The app uses comprehensive Firestore security rules to ensure:
-- Users can only access their own data
-- Content moderation is enforced
-- Only authorized users can create content
-- Premium features are restricted to subscribers
+Row-level security makes sure that:
+- People can only change their own profile, posts, comments and messages
+  (room admins and moderators can also moderate their rooms)
+- Private data (faith journey, subscriptions, payments) is visible only to its owner
+- Shared counters (likes, views, follower counts, comment counts, room
+  activity) are kept by database functions, so they can't be forged
+- Roles and suspensions can't be changed from the app
+
+The Bible text, daily verses and app settings are kept on the phone.
 
 ## Moderation System
 
@@ -351,10 +252,9 @@ The app implements a multi-layer moderation system:
 ## Premium Features Implementation
 
 Premium features are implemented using:
-- Firebase In-App Purchases for subscriptions
-- Firestore to track subscription status
-- Security rules to restrict access
-- Local state management with Riverpod
+- Simulated purchases for now (no real payments are taken yet)
+- Supabase to track subscription status, visible only to the subscriber
+- Riverpod for state management
 
 ### Subscription Plans
 - **Free**: Basic features
@@ -367,7 +267,7 @@ Premium features are implemented using:
 
 ## Notifications
 
-The app uses Firebase Cloud Messaging and local notifications for:
+The app uses local notifications for:
 - Daily Bible reading reminders
 - Reading streak notifications
 - Milestone achievements
@@ -394,8 +294,8 @@ For support and questions, please contact the project maintainer.
 
 ---
 
-**Note**: This is a comprehensive faith-based mobile application. Make sure to:
-1. Configure Firebase properly
-2. Set up the Bible data in Firestore
-3. Configure in-app purchases for premium features
-4. Test all features thoroughly before production deployment
+**Note**: Before a wide release, make sure to:
+1. Set up Supabase as described in [SUPABASE_SETUP.md](SUPABASE_SETUP.md), with a permanent signing key
+2. Replace the sample Bible text with the full KJV text
+3. Connect real payments (Google Play Billing) for premium features
+4. Test all features thoroughly

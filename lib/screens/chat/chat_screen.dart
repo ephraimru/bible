@@ -82,6 +82,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Widget _buildGeneralRoomCard(BuildContext context) {
+    return GestureDetector(
+      onTap: () => context.pushChatRoom(_generalRoom!.id),
+      child: Semantics(
+        button: true,
+        label: 'Open ${_generalRoom!.name}',
+        child: _buildGeneralRoomBanner(context),
+      ),
+    );
+  }
+
+  Widget _buildGeneralRoomBanner(BuildContext context) {
     return Container(
       margin: const EdgeInsets.all(AppTheme.md),
       decoration: BoxDecoration(
@@ -142,10 +153,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.arrow_forward, color: Colors.white),
-                    onPressed: () => context.pushChatRoom(_generalRoom!.id),
-                  ),
+                  const Icon(Icons.arrow_forward, color: Colors.white),
                 ],
               ),
             ),

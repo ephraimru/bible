@@ -1,14 +1,27 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../config/theme.dart';
+import '../../services/auth_service.dart';
 
-class WelcomeScreen extends StatelessWidget {
+class WelcomeScreen extends ConsumerWidget {
   const WelcomeScreen({super.key});
 
+  Future<void> _signInWithGoogle(BuildContext context, WidgetRef ref) async {
+    try {
+      // Opens the browser; the router moves on once the user is signed in.
+      await ref.read(authServiceProvider).signInWithGoogle();
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+      );
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -62,9 +75,9 @@ class WelcomeScreen extends StatelessWidget {
                     gradient: AppTheme.primaryGradient,
                   ),
                   child: Center(
-                    child: SvgPicture.asset(
-                      'assets/images/bible.svg',
-                      height: 200,
+                    child: Icon(
+                      Icons.menu_book_rounded,
+                      size: 160,
                       color: Colors.white.withOpacity(0.8),
                     ),
                   ),
@@ -126,32 +139,12 @@ class WelcomeScreen extends StatelessWidget {
                 
                 // Social login buttons
                 OutlinedButton.icon(
-                  onPressed: () {
-                    // Google sign in
-                    context.go('/home');
-                  },
-                  icon: SvgPicture.asset(
-                    'assets/images/google.svg',
-                    height: 20,
+                  onPressed: () => _signInWithGoogle(context, ref),
+                  icon: const Text(
+                    'G',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
                   ),
                   label: const Text('Continue with Google'),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: AppTheme.md),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: AppTheme.mediumBorderRadius,
-                    ),
-                  ),
-                ),
-                
-                const SizedBox(height: AppTheme.md),
-                
-                OutlinedButton.icon(
-                  onPressed: () {
-                    // Apple sign in
-                    context.go('/home');
-                  },
-                  icon: const Icon(Icons.apple),
-                  label: const Text('Continue with Apple'),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: AppTheme.md),
                     shape: RoundedRectangleBorder(

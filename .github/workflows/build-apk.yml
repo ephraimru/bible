@@ -1,0 +1,124 @@
+# Builds the Android app and publishes it as a GitHub Release you can
+# download on your phone.
+#
+# Needs two repository secrets (Settings -> Secrets and variables ->
+# Actions -> New repository secret):
+#   SUPABASE_URL       e.g. https://abcdefgh.supabase.co
+#   SUPABASE_ANON_KEY  the project's anon / publishable key (never the
+#                      service_role / secret key)
+#
+# Optional, so every release is signed with the same key and phones accept
+# updates without uninstalling first (see SUPABASE_SETUP.md):
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'android/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check Supabase settings
+        id: config
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::warning::Add the SUPABASE_URL and SUPABASE_ANON_KEY repository secrets, then run this workflow again (see SUPABASE_SETUP.md). Skipping the build."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready == 'true'
+
+      - uses: actions/setup-java@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        if: steps.config.outputs.ready == 'true'
+        with:
+          channel: stable
+          cache: true
+
+      - name: Set up release signing
+        if: steps.config.outputs.ready == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/release.keystore
+            {
+              echo "storeFile=release.keystore"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > android/key.properties
+            echo "Signing with your release key."
+          else
+            echo "::notice::No signing key secrets; using a temporary key. Uninstall the old app before installing a new build."
+          fi
+
+      - name: Build APKs
+        if: steps.config.outputs.ready == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          flutter pub get
+          BUILD_NUMBER=$(( 100 + ${{ github.run_number }} ))
+          DEFINES="--dart-define=SUPABASE_URL=$SUPABASE_URL --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          flutter build apk --release --build-number=$BUILD_NUMBER $DEFINES
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/faith-mission.apk
+          flutter build apk --release --split-per-abi --build-number=$BUILD_NUMBER $DEFINES
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/faith-mission-arm64.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/faith-mission-older-phones.apk
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          name: faith-mission-apk
+          path: dist/*.apk
+
+      - name: Publish release
+        if: steps.config.outputs.ready == 'true' && github.ref_name == github.event.repository.default_branch
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Faith Mission (build ${{ github.run_number }})
+          make_latest: true
+          files: dist/*.apk
+          body: |
+            Download **faith-mission-arm64.apk** on most Android phones from the last few years.
+            If it won't install, try **faith-mission.apk** (works on every phone, bigger download).
+            **faith-mission-older-phones.apk** is for older 32-bit phones.
+
+            On your phone, allow installing apps from your browser when asked.

@@ -9,6 +9,7 @@ analyzer:
     - build/**
     - android/**
     - ios/**
+    - web/**
   
   errors:
     unused_local_variable: warning
