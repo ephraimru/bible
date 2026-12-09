@@ -6,12 +6,12 @@ import '../models/faith_journey_model.dart';
 import '../models/premium_model.dart';
 import '../models/user_model.dart';
 import '../models/verse_model.dart';
-import 'local_storage_service.dart';
+import 'storage_service.dart';
 
-// Database Service Provider - uses LocalStorageService (Hive)
+// Database Service Provider - uses StorageService (Hive)
 final databaseServiceProvider = Provider<DatabaseService>((ref) {
   return DatabaseService(
-    localStorageService: ref.read(localStorageServiceProvider),
+    storageService: ref.read(storageServiceProvider),
   );
 });
 
@@ -31,14 +31,14 @@ PremiumTier premiumTierForPlan(SubscriptionPlan plan) {
   }
 }
 
-/// App-level data access. Delegates storage to [LocalStorageService] and adds
+/// App-level data access. Delegates storage to [StorageService] and adds
 /// operations that span several records.
 class DatabaseService {
-  final LocalStorageService localStorageService;
+  final StorageService storageService;
 
-  DatabaseService({required this.localStorageService});
+  DatabaseService({required this.storageService});
 
-  LocalStorageService get _s => localStorageService;
+  StorageService get _s => storageService;
 
   // ============ USER OPERATIONS ============
 
@@ -56,8 +56,6 @@ class DatabaseService {
   Future<List<UserModel>> getUsersByRole(UserRole role) async =>
       (await getAllUsers()).where((user) => user.role == role).toList();
 
-  Future<void> incrementFollowingCount(String userId) => _s.incrementFollowingCount(userId);
-  Future<void> incrementFollowersCount(String userId) => _s.incrementFollowersCount(userId);
   Future<void> addSavedVerse(String userId, String verseId) => _s.addSavedVerse(userId, verseId);
   Future<void> removeSavedVerse(String userId, String verseId) =>
       _s.removeSavedVerse(userId, verseId);
@@ -65,31 +63,13 @@ class DatabaseService {
   Future<void> removeLikedVerse(String userId, String verseId) =>
       _s.removeLikedVerse(userId, verseId);
 
-  Future<void> followUser(String currentUserId, String targetUserId) async {
-    final currentUser = await getUser(currentUserId);
-    if (currentUser == null || currentUser.followingUserIds.contains(targetUserId)) return;
-    final following = [...currentUser.followingUserIds, targetUserId];
-    await updateUser(currentUserId, {
-      'followingUserIds': following,
-      'followingCount': following.length,
-    });
-    await incrementFollowersCount(targetUserId);
-  }
+  /// Follows [targetUserId] as the signed-in user ([currentUserId]).
+  /// Follower counts are kept by the server.
+  Future<void> followUser(String currentUserId, String targetUserId) =>
+      _s.followUser(targetUserId);
 
-  Future<void> unfollowUser(String currentUserId, String targetUserId) async {
-    final currentUser = await getUser(currentUserId);
-    if (currentUser == null || !currentUser.followingUserIds.contains(targetUserId)) return;
-    final following =
-        currentUser.followingUserIds.where((id) => id != targetUserId).toList();
-    await updateUser(currentUserId, {
-      'followingUserIds': following,
-      'followingCount': following.length,
-    });
-    final targetUser = await getUser(targetUserId);
-    if (targetUser != null && targetUser.followersCount > 0) {
-      await updateUser(targetUserId, {'followersCount': targetUser.followersCount - 1});
-    }
-  }
+  Future<void> unfollowUser(String currentUserId, String targetUserId) =>
+      _s.unfollowUser(targetUserId);
 
   // ============ VERSE OPERATIONS ============
 

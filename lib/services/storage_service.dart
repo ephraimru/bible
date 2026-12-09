@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/blog_model.dart';
@@ -11,26 +12,16 @@ import '../models/faith_journey_model.dart';
 import '../models/premium_model.dart';
 import '../models/user_model.dart';
 import '../models/verse_model.dart';
+import 'remote_table.dart';
 
-// Hive box names
-const String kUsersBox = 'users';
+// On-device (Hive) box names
 const String kVersesBox = 'verses';
-const String kBlogPostsBox = 'blog_posts';
-const String kBlogCommentsBox = 'blog_comments';
-const String kChatRoomsBox = 'chat_rooms';
-const String kChatMessagesBox = 'chat_messages';
-const String kFaithJourneysBox = 'faith_journeys';
-const String kReadingHabitsBox = 'reading_habits';
-const String kReadingSessionsBox = 'reading_sessions';
-const String kSubscriptionsBox = 'subscriptions';
-const String kPaymentsBox = 'payments';
 const String kDailyVersesBox = 'daily_verses';
-const String kModerationReportsBox = 'moderation_reports';
 const String kAppSettingsBox = 'app_settings';
 
-// Local Storage Service Provider
-final localStorageServiceProvider = Provider<LocalStorageService>((ref) {
-  return LocalStorageService();
+// Storage service provider
+final storageServiceProvider = Provider<StorageService>((ref) {
+  return StorageService();
 });
 
 /// Converts a value into something `jsonEncode` accepts, so that partial
@@ -109,58 +100,72 @@ class JsonBox<T> {
   Stream<void> watchAll() => _box.watch().map((_) {});
 }
 
-class LocalStorageService {
+/// The app's data. Shared and personal data (profiles, blog, chat, faith
+/// journey, subscriptions) lives in Supabase; the Bible text, daily verses
+/// and app settings stay on the device.
+class StorageService {
   static const Uuid _uuid = Uuid();
 
-  final _users = JsonBox<UserModel>(
-      kUsersBox, UserModel.fromJson, (v) => v.toJson());
+  // On the device.
   final _verses = JsonBox<VerseModel>(
       kVersesBox, VerseModel.fromJson, (v) => v.toJson());
   final _dailyVerses = JsonBox<DailyVerseModel>(
       kDailyVersesBox, DailyVerseModel.fromJson, (v) => v.toJson());
-  final _blogPosts = JsonBox<BlogPostModel>(
-      kBlogPostsBox, BlogPostModel.fromJson, (v) => v.toJson());
-  final _blogComments = JsonBox<BlogCommentModel>(
-      kBlogCommentsBox, BlogCommentModel.fromJson, (v) => v.toJson());
-  final _chatRooms = JsonBox<ChatRoomModel>(
-      kChatRoomsBox, ChatRoomModel.fromJson, (v) => v.toJson());
-  final _chatMessages = JsonBox<ChatMessageModel>(
-      kChatMessagesBox, ChatMessageModel.fromJson, (v) => v.toJson());
-  final _faithJourneys = JsonBox<FaithJourney>(
-      kFaithJourneysBox, FaithJourney.fromJson, (v) => v.toJson());
-  final _readingHabits = JsonBox<ReadingHabit>(
-      kReadingHabitsBox, ReadingHabit.fromJson, (v) => v.toJson());
-  final _readingSessions = JsonBox<ReadingSession>(
-      kReadingSessionsBox, ReadingSession.fromJson, (v) => v.toJson());
-  final _subscriptions = JsonBox<Subscription>(
-      kSubscriptionsBox, Subscription.fromJson, (v) => v.toJson());
-  final _payments = JsonBox<Payment>(
-      kPaymentsBox, Payment.fromJson, (v) => v.toJson());
-  final _moderationReports = JsonBox<ModerationReportModel>(
-      kModerationReportsBox, ModerationReportModel.fromJson, (v) => v.toJson());
 
-  List<JsonBox<dynamic>> get _allBoxes => [
-        _users,
-        _verses,
-        _dailyVerses,
-        _blogPosts,
-        _blogComments,
-        _chatRooms,
-        _chatMessages,
-        _faithJourneys,
-        _readingHabits,
-        _readingSessions,
-        _subscriptions,
-        _payments,
-        _moderationReports,
-      ];
+  // In Supabase.
+  final _users = RemoteTable<UserModel>(
+    'profiles',
+    UserModel.fromJson,
+    (v) => v.toJson(),
+    // Email addresses are private: the server never stores them in
+    // profiles, so the signed-in user's comes from their session.
+    fixRow: (data) {
+      final me = Supabase.instance.client.auth.currentUser;
+      return {
+        ...data,
+        'email': data['id'] == me?.id ? (me?.email ?? '') : '',
+        'displayName': data['displayName'] ?? '',
+      };
+    },
+  );
+  final _blogPosts = RemoteTable<BlogPostModel>(
+      'blog_posts', BlogPostModel.fromJson, (v) => v.toJson());
+  final _blogComments = RemoteTable<BlogCommentModel>(
+      'blog_comments', BlogCommentModel.fromJson, (v) => v.toJson(),
+      columns: (c) => {'post_id': c.postId});
+  final _chatRooms = RemoteTable<ChatRoomModel>(
+      'chat_rooms', ChatRoomModel.fromJson, (v) => v.toJson());
+  final _chatMessages = RemoteTable<ChatMessageModel>(
+      'chat_messages', ChatMessageModel.fromJson, (v) => v.toJson(),
+      columns: (m) => {'room_id': m.roomId});
+  final _faithJourneys = RemoteTable<FaithJourney>(
+      'faith_journeys', FaithJourney.fromJson, (v) => v.toJson(),
+      keyColumn: 'user_id');
+  final _readingHabits = RemoteTable<ReadingHabit>(
+      'reading_habits', ReadingHabit.fromJson, (v) => v.toJson(),
+      keyColumn: 'user_id');
+  final _readingSessions = RemoteTable<ReadingSession>(
+      'reading_sessions', ReadingSession.fromJson, (v) => v.toJson());
+  final _subscriptions = RemoteTable<Subscription>(
+      'subscriptions', Subscription.fromJson, (v) => v.toJson());
+  final _payments = RemoteTable<Payment>(
+      'payments', Payment.fromJson, (v) => v.toJson());
+  final _moderationReports = RemoteTable<ModerationReportModel>(
+      'moderation_reports', ModerationReportModel.fromJson, (v) => v.toJson());
 
-  // Initialize Hive and open all boxes
+  SupabaseClient get _client => Supabase.instance.client;
+
+  String? get _myId => _client.auth.currentUser?.id;
+
+  Future<void> _rpc(String function, Map<String, dynamic> params) async {
+    await _client.rpc(function, params: params);
+  }
+
+  // Open the on-device storage.
   Future<void> initialize() async {
     await Hive.initFlutter();
-    for (final box in _allBoxes) {
-      await box.open();
-    }
+    await _verses.open();
+    await _dailyVerses.open();
     await Hive.openBox(kAppSettingsBox);
   }
 
@@ -169,85 +174,71 @@ class LocalStorageService {
 
   String _idOrNew(String id) => id.isEmpty ? generateId() : id;
 
-  // Close all boxes
   Future<void> close() async {
     await Hive.close();
   }
 
-  // Clear all data
-  Future<void> clearAll() async {
-    for (final box in _allBoxes) {
-      await box.clear();
-    }
-    await _appSettingsBox.clear();
-  }
-
   // ============ USER OPERATIONS ============
 
+  /// Profiles are created by the server when someone signs up; this only
+  /// fills in the signed-in user's own profile.
   Future<void> createUser(UserModel user) => _users.put(user.id, user);
 
-  Future<UserModel?> getUser(String userId) async => _users.get(userId);
+  Future<UserModel?> getUser(String userId) => _users.get(userId);
 
-  /// [updates] maps UserModel field names to new values.
+  /// [updates] maps UserModel field names to new values. Only the signed-in
+  /// user's own profile can be changed.
   Future<void> updateUser(String userId, Map<String, dynamic> updates) async {
-    await _users.update(userId, {'updatedAt': DateTime.now(), ...updates});
+    await _users.update(
+        userId, toJsonValue({'updatedAt': DateTime.now(), ...updates}) as Map<String, dynamic>);
   }
 
-  Future<void> deleteUser(String userId) => _users.delete(userId);
+  /// Deletes the signed-in user's account and all of their data.
+  Future<void> deleteUser(String userId) async {
+    if (userId != _myId) return;
+    await _rpc('delete_my_account', {});
+  }
 
-  Future<List<UserModel>> getAllUsers() async => _users.values.toList();
+  Future<List<UserModel>> getAllUsers() => _users.all();
 
   Future<List<UserModel>> searchUsers({String? query, int limit = 20}) async {
-    final allUsers = _users.values;
-    if (query == null || query.isEmpty) {
-      return allUsers.take(limit).toList();
+    var request = _users.table.select();
+    if (query != null && query.isNotEmpty) {
+      final q = query.replaceAll(RegExp(r'[%_,()]'), ' ');
+      request = request.ilike('data->>displayName', '%$q%');
     }
-    final q = query.toLowerCase();
-    return allUsers
-        .where((user) =>
-            user.displayName.toLowerCase().contains(q) ||
-            user.email.toLowerCase().contains(q))
-        .take(limit)
-        .toList();
+    return _users.decodeAll(await request.limit(limit));
   }
 
-  Future<void> incrementFollowingCount(String userId) async {
-    final user = _users.get(userId);
-    if (user != null) {
-      await updateUser(userId, {'followingCount': user.followingCount + 1});
-    }
-  }
+  Future<void> followUser(String targetUserId) =>
+      _rpc('set_following', {'p_target': targetUserId, 'p_follow': true});
 
-  Future<void> incrementFollowersCount(String userId) async {
-    final user = _users.get(userId);
-    if (user != null) {
-      await updateUser(userId, {'followersCount': user.followersCount + 1});
-    }
-  }
+  Future<void> unfollowUser(String targetUserId) =>
+      _rpc('set_following', {'p_target': targetUserId, 'p_follow': false});
 
   Future<void> addSavedVerse(String userId, String verseId) async {
-    final user = _users.get(userId);
+    final user = await getUser(userId);
     if (user == null) return;
     final ids = {...user.savedVerseIds, verseId}.toList();
     await updateUser(userId, {'savedVerseIds': ids, 'savedVersesCount': ids.length});
   }
 
   Future<void> removeSavedVerse(String userId, String verseId) async {
-    final user = _users.get(userId);
+    final user = await getUser(userId);
     if (user == null) return;
     final ids = user.savedVerseIds.where((id) => id != verseId).toList();
     await updateUser(userId, {'savedVerseIds': ids, 'savedVersesCount': ids.length});
   }
 
   Future<void> addLikedVerse(String userId, String verseId) async {
-    final user = _users.get(userId);
+    final user = await getUser(userId);
     if (user == null) return;
     final ids = {...user.likedVerseIds, verseId}.toList();
     await updateUser(userId, {'likedVerseIds': ids, 'likedVersesCount': ids.length});
   }
 
   Future<void> removeLikedVerse(String userId, String verseId) async {
-    final user = _users.get(userId);
+    final user = await getUser(userId);
     if (user == null) return;
     final ids = user.likedVerseIds.where((id) => id != verseId).toList();
     await updateUser(userId, {'likedVerseIds': ids, 'likedVersesCount': ids.length});
@@ -255,7 +246,7 @@ class LocalStorageService {
 
   Stream<UserModel?> streamUser(String userId) => _users.watchKey(userId);
 
-  // ============ VERSE OPERATIONS ============
+  // ============ VERSE OPERATIONS (on the device) ============
 
   Future<void> createVerse(VerseModel verse) => _verses.put(verse.id, verse);
 
@@ -330,7 +321,7 @@ class LocalStorageService {
 
   Future<void> deleteVerse(String verseId) => _verses.delete(verseId);
 
-  // ============ DAILY VERSE OPERATIONS ============
+  // ============ DAILY VERSE OPERATIONS (on the device) ============
 
   String _dateKey(DateTime date) =>
       '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
@@ -350,21 +341,15 @@ class LocalStorageService {
     return id;
   }
 
-  Future<BlogPostModel?> getBlogPost(String postId) async => _blogPosts.get(postId);
+  Future<BlogPostModel?> getBlogPost(String postId) => _blogPosts.get(postId);
 
   Future<void> updateBlogPost(String postId, Map<String, dynamic> updates) async {
-    await _blogPosts.update(postId, {'updatedAt': DateTime.now(), ...updates});
+    await _blogPosts.update(postId,
+        toJsonValue({'updatedAt': DateTime.now(), ...updates}) as Map<String, dynamic>);
   }
 
-  Future<void> deleteBlogPost(String postId) async {
-    await _blogPosts.delete(postId);
-    for (final comment in _blogComments.values.where((c) => c.postId == postId).toList()) {
-      await _blogComments.delete(comment.id);
-    }
-  }
-
-  Iterable<BlogPostModel> get _publishedPosts =>
-      _blogPosts.values.where((post) => post.status == BlogPostStatus.published);
+  /// Deletes the post; its comments go with it.
+  Future<void> deleteBlogPost(String postId) => _blogPosts.delete(postId);
 
   Future<List<BlogPostModel>> getBlogPosts({
     int limit = 20,
@@ -372,56 +357,42 @@ class LocalStorageService {
     String? authorId,
     bool featuredOnly = false,
   }) async {
-    var posts = _publishedPosts;
-    if (category != null) posts = posts.where((p) => p.category == category);
-    if (authorId != null) posts = posts.where((p) => p.authorId == authorId);
-    if (featuredOnly) posts = posts.where((p) => p.isFeatured);
-    return posts
-        .sorted((a, b) => compareNewestFirst(a.publishedAt, b.publishedAt))
-        .take(limit)
-        .toList();
+    var request = _blogPosts.table.select().eq('data->>status', BlogPostStatus.published.name);
+    if (category != null) request = request.eq('data->>category', category.name);
+    if (authorId != null) request = request.eq('author_id', authorId);
+    if (featuredOnly) request = request.eq('data->>isFeatured', 'true');
+    final rows = await request.order('created_at').limit(limit);
+    return _blogPosts
+        .decodeAll(rows)
+        .sorted((a, b) => compareNewestFirst(a.publishedAt ?? a.createdAt, b.publishedAt ?? b.createdAt));
   }
 
-  Future<List<BlogPostModel>> getAllBlogPosts() async => _blogPosts.values.toList();
+  /// Every post the signed-in user can see (published ones and their own).
+  Future<List<BlogPostModel>> getAllBlogPosts() async =>
+      _blogPosts.decodeAll(await _blogPosts.table.select().order('created_at').limit(500));
 
   Future<List<BlogPostModel>> getFeaturedBlogPosts(int limit) =>
       getBlogPosts(limit: limit, featuredOnly: true);
 
   Future<List<BlogPostModel>> getPopularBlogPosts(int limit) async =>
-      _publishedPosts.sorted((a, b) => b.views.compareTo(a.views)).take(limit).toList();
+      (await getBlogPosts(limit: 200)).sorted((a, b) => b.views.compareTo(a.views)).take(limit).toList();
 
   Future<List<BlogPostModel>> getUserBlogPosts(String userId, int limit) =>
       getBlogPosts(limit: limit, authorId: userId);
 
-  Future<void> incrementBlogPostViews(String postId) async {
-    final post = _blogPosts.get(postId);
-    if (post != null) {
-      await _blogPosts.update(postId, {'views': post.views + 1});
-    }
-  }
+  Future<void> incrementBlogPostViews(String postId) =>
+      _rpc('increment_post_views', {'p_post_id': postId});
 
-  Future<void> likeBlogPost(String postId, String userId) async {
-    final post = _blogPosts.get(postId);
-    if (post == null) return;
-    final likedBy = {...post.likedBy, userId}.toList();
-    await _blogPosts.update(postId, {'likes': likedBy.length, 'likedBy': likedBy});
-  }
+  Future<void> likeBlogPost(String postId, String userId) => _rpc(
+      'set_post_reaction', {'p_post_id': postId, 'p_field': 'likedBy', 'p_on': true});
 
-  Future<void> unlikeBlogPost(String postId, String userId) async {
-    final post = _blogPosts.get(postId);
-    if (post == null) return;
-    final likedBy = post.likedBy.where((id) => id != userId).toList();
-    await _blogPosts.update(postId, {'likes': likedBy.length, 'likedBy': likedBy});
-  }
+  Future<void> unlikeBlogPost(String postId, String userId) => _rpc(
+      'set_post_reaction', {'p_post_id': postId, 'p_field': 'likedBy', 'p_on': false});
 
   Future<void> bookmarkBlogPost(String postId, String userId) async {
-    final post = _blogPosts.get(postId);
-    if (post != null) {
-      await _blogPosts.update(postId, {
-        'bookmarkedBy': {...post.bookmarkedBy, userId}.toList(),
-      });
-    }
-    final user = _users.get(userId);
+    await _rpc('set_post_reaction',
+        {'p_post_id': postId, 'p_field': 'bookmarkedBy', 'p_on': true});
+    final user = await getUser(userId);
     if (user != null) {
       await updateUser(userId, {
         'bookmarkedBlogPostIds': {...user.bookmarkedBlogPostIds, postId}.toList(),
@@ -430,13 +401,9 @@ class LocalStorageService {
   }
 
   Future<void> removeBookmarkBlogPost(String postId, String userId) async {
-    final post = _blogPosts.get(postId);
-    if (post != null) {
-      await _blogPosts.update(postId, {
-        'bookmarkedBy': post.bookmarkedBy.where((id) => id != userId).toList(),
-      });
-    }
-    final user = _users.get(userId);
+    await _rpc('set_post_reaction',
+        {'p_post_id': postId, 'p_field': 'bookmarkedBy', 'p_on': false});
+    final user = await getUser(userId);
     if (user != null) {
       await updateUser(userId, {
         'bookmarkedBlogPostIds':
@@ -447,41 +414,32 @@ class LocalStorageService {
 
   // ============ BLOG COMMENT OPERATIONS ============
 
-  /// Stores [comment], bumps the post's comment count and returns the ID.
+  /// Stores [comment] and returns its ID. The server keeps the post's
+  /// comment count up to date.
   Future<String> createBlogComment(BlogCommentModel comment) async {
     final id = _idOrNew(comment.id);
     await _blogComments.put(
       id,
       comment.copyWith(id: id, createdAt: comment.createdAt ?? DateTime.now()),
     );
-    final post = _blogPosts.get(comment.postId);
-    if (post != null) {
-      await _blogPosts.update(comment.postId, {'comments': post.comments + 1});
-    }
     return id;
   }
 
   /// Comments for [postId], oldest first.
-  Future<List<BlogCommentModel>> getBlogComments(String postId) async => _blogComments
-      .values
-      .where((c) => c.postId == postId && !c.isDeleted)
-      .sorted((a, b) => compareNewestFirst(b.createdAt, a.createdAt));
-
-  Future<void> likeBlogComment(String postId, String commentId, String userId) async {
-    final comment = _blogComments.get(commentId);
-    if (comment == null) return;
-    await _blogComments.update(commentId, {
-      'likes': {...comment.likes, userId}.toList(),
-    });
+  Future<List<BlogCommentModel>> getBlogComments(String postId) async {
+    final rows = await _blogComments.table
+        .select()
+        .eq('post_id', postId)
+        .order('created_at', ascending: true)
+        .limit(500);
+    return _blogComments.decodeAll(rows).where((c) => !c.isDeleted).toList();
   }
 
-  Future<void> unlikeBlogComment(String postId, String commentId, String userId) async {
-    final comment = _blogComments.get(commentId);
-    if (comment == null) return;
-    await _blogComments.update(commentId, {
-      'likes': comment.likes.where((id) => id != userId).toList(),
-    });
-  }
+  Future<void> likeBlogComment(String postId, String commentId, String userId) =>
+      _rpc('set_comment_like', {'p_comment_id': commentId, 'p_on': true});
+
+  Future<void> unlikeBlogComment(String postId, String commentId, String userId) =>
+      _rpc('set_comment_like', {'p_comment_id': commentId, 'p_on': false});
 
   // ============ CHAT OPERATIONS ============
 
@@ -492,10 +450,10 @@ class LocalStorageService {
     return id;
   }
 
-  Future<ChatRoomModel?> getChatRoom(String roomId) async => _chatRooms.get(roomId);
+  Future<ChatRoomModel?> getChatRoom(String roomId) => _chatRooms.get(roomId);
 
   Future<List<ChatRoomModel>> getChatRooms({ChatRoomType? type, int limit = 50}) async {
-    var rooms = _chatRooms.values.where((room) => !room.isArchived);
+    var rooms = (await _chatRooms.all()).where((room) => !room.isArchived);
     if (type != null) rooms = rooms.where((room) => room.type == type);
     return rooms
         .sorted((a, b) => compareNewestFirst(a.lastMessageAt, b.lastMessageAt))
@@ -503,47 +461,47 @@ class LocalStorageService {
         .toList();
   }
 
-  Future<List<ChatRoomModel>> getAllChatRooms() async => _chatRooms.values.toList();
+  Future<List<ChatRoomModel>> getAllChatRooms() => _chatRooms.all();
 
-  Future<ChatRoomModel?> getGeneralChatRoom() async => _chatRooms.values.firstWhereOrNull(
-      (room) => room.type == ChatRoomType.general && room.name == 'Gospel Discussions');
+  /// The shared "Gospel Discussions" room created by supabase/setup.sql.
+  Future<ChatRoomModel?> getGeneralChatRoom() async =>
+      await _chatRooms.get('general') ??
+      (await _chatRooms.all()).firstWhereOrNull(
+          (room) => room.type == ChatRoomType.general && room.name == 'Gospel Discussions');
 
-  /// Stores [message], updates the room's last-message info and returns the ID.
+  /// Stores [message] and returns its ID. The server updates the room's
+  /// last-message details.
   Future<String> createChatMessage(ChatMessageModel message) async {
     final id = _idOrNew(message.id);
-    final now = DateTime.now();
     await _chatMessages.put(
       id,
-      message.copyWith(id: id, createdAt: message.createdAt ?? now),
+      message.copyWith(id: id, createdAt: message.createdAt ?? DateTime.now()),
     );
-
-    final room = _chatRooms.get(message.roomId);
-    if (room != null) {
-      await _chatRooms.update(message.roomId, {
-        'lastMessageId': id,
-        'lastMessageSenderId': message.senderId,
-        'lastMessageContent': message.content,
-        'lastMessageAt': now,
-        'messageCount': room.messageCount + 1,
-      });
-    }
     return id;
   }
 
-  List<ChatMessageModel> _roomMessages(String roomId) => _chatMessages.values
-      .where((m) => m.roomId == roomId)
-      .sorted((a, b) => compareNewestFirst(b.createdAt, a.createdAt));
-
-  /// Messages in [roomId], oldest first; emits again on every change.
-  Stream<List<ChatMessageModel>> streamChatMessages(String roomId) async* {
-    yield _roomMessages(roomId);
-    yield* _chatMessages.watchAll().map((_) => _roomMessages(roomId));
-  }
+  /// The latest messages in [roomId], oldest first; emits again on every
+  /// new, changed or deleted message.
+  Stream<List<ChatMessageModel>> streamChatMessages(String roomId, {int limit = 200}) =>
+      liveWithFallback(
+        _chatMessages.table
+            .stream(primaryKey: ['id'])
+            .eq('room_id', roomId)
+            .order('created_at', ascending: false)
+            .limit(limit)
+            .map((rows) => _chatMessages.decodeAll(rows).reversed.toList()),
+        () => getChatMessages(roomId, limit: limit),
+        every: const Duration(seconds: 3),
+      );
 
   /// The most recent [limit] messages in [roomId], oldest first.
   Future<List<ChatMessageModel>> getChatMessages(String roomId, {int limit = 50}) async {
-    final messages = _roomMessages(roomId);
-    return messages.sublist(messages.length > limit ? messages.length - limit : 0);
+    final rows = await _chatMessages.table
+        .select()
+        .eq('room_id', roomId)
+        .order('created_at', ascending: false)
+        .limit(limit);
+    return _chatMessages.decodeAll(rows).reversed.toList();
   }
 
   Future<List<ChatMessageModel>> getRecentChatMessages(String roomId, {int limit = 50}) =>
@@ -551,54 +509,40 @@ class LocalStorageService {
 
   Future<void> updateChatMessage(
       String roomId, String messageId, Map<String, dynamic> updates) async {
-    await _chatMessages.update(messageId, {'updatedAt': DateTime.now(), ...updates});
+    await _chatMessages.update(messageId,
+        toJsonValue({'updatedAt': DateTime.now(), ...updates}) as Map<String, dynamic>);
   }
 
-  Future<void> likeChatMessage(String roomId, String messageId, String userId) async {
-    final message = _chatMessages.get(messageId);
-    if (message == null) return;
-    final likedBy = {...message.likedBy, userId}.toList();
-    await _chatMessages.update(messageId, {'likedBy': likedBy, 'likes': likedBy.length});
-  }
+  Future<void> likeChatMessage(String roomId, String messageId, String userId) =>
+      _rpc('set_message_like', {'p_message_id': messageId, 'p_on': true});
 
-  Future<void> joinChatRoom(String roomId, String userId) async {
-    final room = _chatRooms.get(roomId);
-    if (room == null) return;
-    await _chatRooms.update(roomId, {
-      'memberIds': {...room.memberIds, userId}.toList(),
-      'memberJoinDates': {...room.memberJoinDates, userId: DateTime.now()},
-    });
-  }
+  Future<void> unlikeChatMessage(String roomId, String messageId, String userId) =>
+      _rpc('set_message_like', {'p_message_id': messageId, 'p_on': false});
 
-  Future<void> leaveChatRoom(String roomId, String userId) async {
-    final room = _chatRooms.get(roomId);
-    if (room == null) return;
-    await _chatRooms.update(roomId, {
-      'memberIds': room.memberIds.where((id) => id != userId).toList(),
-      'memberJoinDates': Map.of(room.memberJoinDates)..remove(userId),
-    });
-  }
+  Future<void> joinChatRoom(String roomId, String userId) =>
+      _rpc('set_room_membership', {'p_room_id': roomId, 'p_join': true});
+
+  Future<void> leaveChatRoom(String roomId, String userId) =>
+      _rpc('set_room_membership', {'p_room_id': roomId, 'p_join': false});
 
   Future<void> updateChatRoom(String roomId, Map<String, dynamic> updates) async {
-    await _chatRooms.update(roomId, {'updatedAt': DateTime.now(), ...updates});
+    await _chatRooms.update(roomId,
+        toJsonValue({'updatedAt': DateTime.now(), ...updates}) as Map<String, dynamic>);
   }
 
-  Future<void> deleteChatRoom(String roomId) async {
-    await _chatRooms.delete(roomId);
-    for (final message in _roomMessages(roomId)) {
-      await _chatMessages.delete(message.id);
-    }
-  }
+  /// Deletes the room; its messages go with it.
+  Future<void> deleteChatRoom(String roomId) => _chatRooms.delete(roomId);
 
   // ============ FAITH JOURNEY OPERATIONS ============
 
   Future<void> createFaithJourney(FaithJourney journey) =>
       _faithJourneys.put(journey.userId, journey);
 
-  Future<FaithJourney?> getFaithJourney(String userId) async => _faithJourneys.get(userId);
+  Future<FaithJourney?> getFaithJourney(String userId) => _faithJourneys.get(userId);
 
   Future<void> updateFaithJourney(String userId, Map<String, dynamic> updates) async {
-    await _faithJourneys.update(userId, {'lastUpdatedAt': DateTime.now(), ...updates});
+    await _faithJourneys.update(userId,
+        toJsonValue({'lastUpdatedAt': DateTime.now(), ...updates}) as Map<String, dynamic>);
   }
 
   Future<void> deleteFaithJourney(String userId) => _faithJourneys.delete(userId);
@@ -607,10 +551,10 @@ class LocalStorageService {
 
   // ============ READING HABIT OPERATIONS ============
 
-  Future<ReadingHabit?> getReadingHabit(String userId) async => _readingHabits.get(userId);
+  Future<ReadingHabit?> getReadingHabit(String userId) => _readingHabits.get(userId);
 
   Future<void> updateReadingHabit(String userId, Map<String, dynamic> updates) async {
-    await _readingHabits.update(userId, updates);
+    await _readingHabits.update(userId, toJsonValue(updates) as Map<String, dynamic>);
   }
 
   Future<void> createReadingHabit(ReadingHabit habit) =>
@@ -621,12 +565,18 @@ class LocalStorageService {
   Stream<ReadingHabit?> streamReadingHabit(String userId) => _readingHabits.watchKey(userId);
 
   Future<void> recordReadingSession(ReadingSession session) =>
-      _readingSessions.put(session.id, session);
+      _readingSessions.put(_idOrNew(session.id), session);
 
-  Future<List<ReadingSession>> getReadingSessions(String userId) async => _readingSessions
-      .values
-      .where((s) => s.userId == userId)
-      .sorted((a, b) => b.startedAt.compareTo(a.startedAt));
+  Future<List<ReadingSession>> getReadingSessions(String userId) async {
+    final rows = await _readingSessions.table
+        .select()
+        .eq('user_id', userId)
+        .order('created_at', ascending: false)
+        .limit(500);
+    return _readingSessions
+        .decodeAll(rows)
+        .sorted((a, b) => b.startedAt.compareTo(a.startedAt));
+  }
 
   // ============ SUBSCRIPTION OPERATIONS ============
 
@@ -638,21 +588,25 @@ class LocalStorageService {
   }
 
   /// The active subscription for [userId] that ends last, if any.
-  Future<Subscription?> getActiveSubscription(String userId) async => _subscriptions.values
-      .where((sub) => sub.userId == userId && sub.isActive)
-      .sorted((a, b) => b.endDate.compareTo(a.endDate))
-      .firstOrNull;
+  Future<Subscription?> getActiveSubscription(String userId) async =>
+      (await getUserSubscriptions(userId))
+          .where((sub) => sub.isActive)
+          .sorted((a, b) => b.endDate.compareTo(a.endDate))
+          .firstOrNull;
 
-  Future<List<Subscription>> getUserSubscriptions(String userId) async => _subscriptions
-      .values
-      .where((sub) => sub.userId == userId)
-      .sorted((a, b) => b.startDate.compareTo(a.startDate));
+  Future<List<Subscription>> getUserSubscriptions(String userId) async {
+    final rows = await _subscriptions.table.select().eq('user_id', userId).limit(200);
+    return _subscriptions
+        .decodeAll(rows)
+        .sorted((a, b) => b.startDate.compareTo(a.startDate));
+  }
 
-  Future<Subscription?> getSubscription(String subscriptionId) async =>
+  Future<Subscription?> getSubscription(String subscriptionId) =>
       _subscriptions.get(subscriptionId);
 
   Future<void> updateSubscription(String subscriptionId, Map<String, dynamic> updates) async {
-    await _subscriptions.update(subscriptionId, {'updatedAt': DateTime.now(), ...updates});
+    await _subscriptions.update(subscriptionId,
+        toJsonValue({'updatedAt': DateTime.now(), ...updates}) as Map<String, dynamic>);
   }
 
   Future<void> deleteSubscription(String subscriptionId) =>
@@ -667,19 +621,22 @@ class LocalStorageService {
     return id;
   }
 
-  Future<Payment?> getPayment(String paymentId) async => _payments.get(paymentId);
+  Future<Payment?> getPayment(String paymentId) => _payments.get(paymentId);
 
-  Future<List<Payment>> getUserPayments(String userId) async => _payments.values
-      .where((p) => p.userId == userId)
-      .sorted((a, b) => compareNewestFirst(a.createdAt, b.createdAt));
+  Future<List<Payment>> getUserPayments(String userId) async {
+    final rows = await _payments.table.select().eq('user_id', userId).limit(200);
+    return _payments
+        .decodeAll(rows)
+        .sorted((a, b) => compareNewestFirst(a.createdAt, b.createdAt));
+  }
 
   Future<void> updatePayment(String paymentId, Map<String, dynamic> updates) async {
-    await _payments.update(paymentId, updates);
+    await _payments.update(paymentId, toJsonValue(updates) as Map<String, dynamic>);
   }
 
   Future<void> deletePayment(String paymentId) => _payments.delete(paymentId);
 
-  // ============ APP SETTINGS ============
+  // ============ APP SETTINGS (on the device) ============
 
   Box get _appSettingsBox => Hive.box(kAppSettingsBox);
 
@@ -691,23 +648,25 @@ class LocalStorageService {
 
   // ============ MODERATION OPERATIONS ============
 
+  /// Files a report. Reports are reviewed in the Supabase dashboard.
   Future<void> createModerationReport(ModerationReportModel report) =>
-      _moderationReports.put(report.id, report);
+      _moderationReports.put(_idOrNew(report.id), report);
 
-  Future<ModerationReportModel?> getModerationReport(String reportId) async =>
+  Future<ModerationReportModel?> getModerationReport(String reportId) =>
       _moderationReports.get(reportId);
 
+  /// The signed-in user's own reports.
   Future<List<ModerationReportModel>> getModerationReports({
     ModerationStatus? status,
     int limit = 50,
   }) async {
-    var reports = _moderationReports.values;
+    var reports = (await _moderationReports.all(limit: 500)).where((_) => true);
     if (status != null) reports = reports.where((r) => r.status == status);
     return reports.take(limit).toList();
   }
 
   Future<void> updateModerationReport(String reportId, Map<String, dynamic> updates) async {
-    await _moderationReports.update(reportId, updates);
+    await _moderationReports.update(reportId, toJsonValue(updates) as Map<String, dynamic>);
   }
 
   Future<void> deleteModerationReport(String reportId) =>
@@ -715,7 +674,6 @@ class LocalStorageService {
 
   // ============ BATCH OPERATIONS ============
 
-  // Hive has no batch API, so operations run one after another.
   Future<void> batchWrite(List<Future<void> Function()> operations) async {
     for (final operation in operations) {
       await operation();

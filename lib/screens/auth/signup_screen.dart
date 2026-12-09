@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../config/theme.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 
 class SignupScreen extends ConsumerStatefulWidget {
   const SignupScreen({super.key});
@@ -49,7 +49,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     });
     
     try {
-      await ref.read(localAuthServiceProvider).signUpWithEmailAndPassword(
+      await ref.read(authServiceProvider).signUpWithEmailAndPassword(
             email: _emailController.text.trim(),
             password: _passwordController.text,
             displayName: _nameController.text.trim(),
@@ -58,14 +58,33 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
       if (mounted) {
         context.go('/home');
       }
+    } on EmailConfirmationRequired catch (e) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Check your email'),
+          content: Text(e.toString()),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      if (mounted) context.go('/login');
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString().replaceAll('Exception: ', '');
       });
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -76,19 +95,20 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     });
     
     try {
-      await ref.read(localAuthServiceProvider).signInWithGoogle();
-      
-      if (mounted) {
-        context.go('/home');
-      }
+      // Opens the browser; the app signs in when Google sends the user
+      // back, and the router then moves on to the home screen.
+      await ref.read(authServiceProvider).signInWithGoogle();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString().replaceAll('Exception: ', '');
       });
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -358,7 +378,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     // For local mode, we'll just show a message
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Apple Sign In is not available in local mode. Please use email or Google.'),
+        content: Text('Apple Sign In is not available yet. Please use email or Google.'),
       ),
     );
   }

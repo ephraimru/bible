@@ -317,7 +317,7 @@ class BibleService {
     if (verse == null) return null;
 
     final dailyVerse = DailyVerseModel(verse: verse, date: day);
-    await _databaseService.localStorageService.createDailyVerse(dailyVerse);
+    await _databaseService.storageService.createDailyVerse(dailyVerse);
     return dailyVerse;
   }
 
@@ -377,14 +377,14 @@ class BibleService {
   String _studyNotesKey(String userId) => 'study_notes_$userId';
 
   List<Map<String, dynamic>> _loadStudyNotes(String userId) {
-    final raw = _databaseService.localStorageService
+    final raw = _databaseService.storageService
             .getAppSetting<List<dynamic>>(_studyNotesKey(userId)) ??
         const [];
     return raw.map((note) => Map<String, dynamic>.from(note as Map)).toList();
   }
 
   Future<void> _storeStudyNotes(String userId, List<Map<String, dynamic>> notes) =>
-      _databaseService.localStorageService.setAppSetting(_studyNotesKey(userId), notes);
+      _databaseService.storageService.setAppSetting(_studyNotesKey(userId), notes);
 
   // Get study notes for a verse
   Future<List<Map<String, dynamic>>> getStudyNotes({
@@ -404,7 +404,7 @@ class BibleService {
     final now = DateTime.now().toIso8601String();
     final notes = _loadStudyNotes(userId)
       ..add({
-        'id': _databaseService.localStorageService.generateId(),
+        'id': _databaseService.storageService.generateId(),
         'verseId': verseId,
         'note': note,
         'title': title,

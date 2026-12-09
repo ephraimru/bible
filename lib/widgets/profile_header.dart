@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/theme.dart';
 import '../models/user_model.dart';
-import '../services/local_auth_service.dart';
+import '../services/auth_service.dart';
 
 class ProfileHeader extends ConsumerWidget {
   final UserModel user;
@@ -127,7 +127,7 @@ class ProfileHeader extends ConsumerWidget {
         const SizedBox(height: AppTheme.md),
         
         // Follow button (if viewing own profile, show edit)
-        if (user.id == ref.read(localAuthServiceProvider).currentUserId)
+        if (user.id == ref.read(authServiceProvider).currentUserId)
           ElevatedButton.icon(
             onPressed: () {
               // Edit profile

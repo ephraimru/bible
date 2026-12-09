@@ -6,11 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/user_model.dart';
-import '../services/local_auth_service.dart';
+import '../services/auth_service.dart';
 import '../screens/splash_screen.dart';
 import '../screens/auth/login_screen.dart';
 import '../screens/auth/signup_screen.dart';
 import '../screens/auth/forgot_password_screen.dart';
+import '../screens/auth/reset_password_screen.dart';
 import '../screens/home/home_screen.dart';
 import '../screens/bible/bible_screen.dart';
 import '../screens/blog/blog_screen.dart';
@@ -51,7 +52,7 @@ class _AuthRefreshNotifier extends ChangeNotifier {
 /// App router. Redirects signed-out users to the welcome screen and
 /// signed-in users away from the auth screens.
 final routerProvider = Provider<GoRouter>((ref) {
-  final authService = ref.watch(localAuthServiceProvider);
+  final authService = ref.watch(authServiceProvider);
   final refresh = _AuthRefreshNotifier(authService.authStateChanges);
   ref.onDispose(refresh.dispose);
 
@@ -85,6 +86,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/forgot-password',
         name: 'forgotPassword',
         builder: (context, state) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: '/reset-password',
+        name: 'resetPassword',
+        builder: (context, state) => const ResetPasswordScreen(),
       ),
       
       // Authenticated routes
@@ -198,6 +204,8 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       // The splash screen decides where to go once startup is done.
       if (isSplash) return null;
+      // Opened from a password-reset email (the user is signed in by the link).
+      if (location == '/reset-password') return isLoggedIn ? null : '/welcome';
 
       if (!isLoggedIn && !isAuthPage) return '/welcome';
       if (isLoggedIn && isAuthPage) return '/home';
@@ -221,6 +229,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ),
   );
+  // A password-reset link signs the user in; ask for the new password.
+  final recovery = authService.passwordRecoveryRequests
+      .listen((_) => router.go('/reset-password'));
+  ref.onDispose(recovery.cancel);
   ref.onDispose(router.dispose);
   return router;
 });

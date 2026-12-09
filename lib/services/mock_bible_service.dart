@@ -2,25 +2,25 @@ import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/verse_model.dart';
-import 'local_storage_service.dart';
+import 'storage_service.dart';
 
 // Mock Bible Service Provider
 final mockBibleServiceProvider = Provider<MockBibleService>((ref) {
   return MockBibleService(
-    localStorageService: ref.read(localStorageServiceProvider),
+    storageService: ref.read(storageServiceProvider),
   );
 });
 
 class MockBibleService {
-  final LocalStorageService _localStorageService;
+  final StorageService _storageService;
   
   // Cache for Bible data
   Map<String, List<BibleBook>> _bibleBooksCache = {};
   Map<String, List<VerseModel>> _versesCache = {};
   
   MockBibleService({
-    required LocalStorageService localStorageService,
-  }) : _localStorageService = localStorageService;
+    required StorageService storageService,
+  }) : _storageService = storageService;
 
   // Initialize with mock data
   Future<void> initialize() async {
@@ -28,17 +28,17 @@ class MockBibleService {
 
     // Seed storage only once. Re-seeding would also reset every verse's
     // likes and saves, and slows startup considerably.
-    if (_localStorageService.getAppSetting<bool>(_seededKey) == true) return;
+    if (_storageService.getAppSetting<bool>(_seededKey) == true) return;
 
     for (final book in _bibleBooksCache['kjv']!) {
       final verses = _generateMockVerses(book);
       _versesCache[book.name] = verses;
       for (final verse in verses) {
-        await _localStorageService.createVerse(verse);
+        await _storageService.createVerse(verse);
       }
     }
 
-    await _localStorageService.setAppSetting(_seededKey, true);
+    await _storageService.setAppSetting(_seededKey, true);
   }
 
   static const _seededKey = 'bible_books_loaded';
@@ -51,7 +51,7 @@ class MockBibleService {
     
     // Load from local storage if available
     try {
-      final books = await _localStorageService.getAllVerses();
+      final books = await _storageService.getAllVerses();
       if (books.isNotEmpty) {
         // Group by book
         final booksMap = <String, List<VerseModel>>{};
@@ -343,7 +343,7 @@ class MockBibleService {
     }
     
     // Load from local storage
-    final verses = await _localStorageService.getVersesByBook(book);
+    final verses = await _storageService.getVersesByBook(book);
     if (verses.isNotEmpty) {
       _versesCache[book] = verses;
       return verses;
@@ -359,7 +359,7 @@ class MockBibleService {
       
       // Save to local storage
       for (final verse in generatedVerses) {
-        await _localStorageService.createVerse(verse);
+        await _storageService.createVerse(verse);
       }
       
       return generatedVerses;
@@ -426,14 +426,14 @@ class MockBibleService {
   // Get today's daily verse, picking and storing a random one if needed
   Future<DailyVerseModel?> getDailyVerse() async {
     final today = DateTime.now();
-    final existing = await _localStorageService.getDailyVerse(today);
+    final existing = await _storageService.getDailyVerse(today);
     if (existing != null) return existing;
 
     final randomVerse = await getRandomVerse();
     if (randomVerse == null) return null;
 
     final dailyVerse = DailyVerseModel(verse: randomVerse, date: today);
-    await _localStorageService.createDailyVerse(dailyVerse);
+    await _storageService.createDailyVerse(dailyVerse);
     return dailyVerse;
   }
 

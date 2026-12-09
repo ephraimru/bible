@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../config/theme.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -37,7 +37,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
     
     try {
-      await ref.read(localAuthServiceProvider).signInWithEmailAndPassword(
+      await ref.read(authServiceProvider).signInWithEmailAndPassword(
             email: _emailController.text.trim(),
             password: _passwordController.text,
           );
@@ -46,13 +46,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         context.go('/home');
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString().replaceAll('Exception: ', '');
       });
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -63,19 +66,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
     
     try {
-      await ref.read(localAuthServiceProvider).signInWithGoogle();
-      
-      if (mounted) {
-        context.go('/home');
-      }
+      // Opens the browser; the app signs in when Google sends the user
+      // back, and the router then moves on to the home screen.
+      await ref.read(authServiceProvider).signInWithGoogle();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString().replaceAll('Exception: ', '');
       });
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -294,7 +298,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     // For local mode, we'll just show a message
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Apple Sign In is not available in local mode. Please use email or Google.'),
+        content: Text('Apple Sign In is not available yet. Please use email or Google.'),
       ),
     );
   }

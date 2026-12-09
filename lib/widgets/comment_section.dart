@@ -3,9 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/theme.dart';
 import '../models/blog_model.dart';
-import '../services/local_auth_service.dart';
+import '../services/auth_service.dart';
 import '../services/moderation_service.dart';
-import '../services/local_storage_service.dart';
+import '../services/storage_service.dart';
 
 class CommentSection extends ConsumerStatefulWidget {
   final String postId;
@@ -37,7 +37,7 @@ class _CommentSectionState extends ConsumerState<CommentSection> {
 
   Future<void> _loadComments() async {
     try {
-      final comments = await ref.read(localStorageServiceProvider).getBlogComments(
+      final comments = await ref.read(storageServiceProvider).getBlogComments(
             widget.postId,
           );
       
@@ -56,7 +56,7 @@ class _CommentSectionState extends ConsumerState<CommentSection> {
     final text = _commentController.text.trim();
     if (text.isEmpty) return;
     
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     if (userId == null) return;
     
     setState(() {
@@ -82,7 +82,7 @@ class _CommentSectionState extends ConsumerState<CommentSection> {
       }
       
       // Get user info
-      final user = ref.read(localAuthServiceProvider).currentUser;
+      final user = ref.read(authServiceProvider).currentUser;
       
       // Create comment
       final comment = BlogCommentModel(
@@ -96,7 +96,7 @@ class _CommentSectionState extends ConsumerState<CommentSection> {
         updatedAt: DateTime.now(),
       );
       
-      await ref.read(localStorageServiceProvider).createBlogComment(comment);
+      await ref.read(storageServiceProvider).createBlogComment(comment);
       
       // Clear input
       _commentController.clear();
@@ -203,7 +203,7 @@ class _CommentSectionState extends ConsumerState<CommentSection> {
   }
 
   Widget _buildCommentItem(BuildContext context, BlogCommentModel comment) {
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     final isCurrentUser = comment.authorId == userId;
     
     return Card(
@@ -325,7 +325,7 @@ class _CommentSectionState extends ConsumerState<CommentSection> {
   }
 
   Widget _buildCommentInput(BuildContext context) {
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     
     if (userId == null) {
       return Container(

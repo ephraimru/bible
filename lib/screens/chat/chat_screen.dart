@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config/theme.dart';
 import '../../models/chat_model.dart';
 import '../../widgets/chat_room_card.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/storage_service.dart';
 import '../../config/router.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -27,8 +27,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _loadRooms() async {
     try {
-      final rooms = await ref.read(localStorageServiceProvider).getChatRooms();
-      final generalRoom = await ref.read(localStorageServiceProvider).getGeneralChatRoom();
+      final rooms = await ref.read(storageServiceProvider).getChatRooms();
+      final generalRoom = await ref.read(storageServiceProvider).getGeneralChatRoom();
       
       setState(() {
         _rooms = rooms;

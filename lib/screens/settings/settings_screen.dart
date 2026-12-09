@@ -4,8 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../config/theme.dart';
 import '../../models/user_model.dart';
-import '../../services/local_auth_service.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/auth_service.dart';
+import '../../services/storage_service.dart';
 import '../../services/faith_journey_service.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -26,7 +26,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _loadReminderTime() async {
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     if (userId == null) return;
     final habit = await ref.read(faithJourneyServiceProvider).getReadingHabit(userId);
     if (habit != null && mounted) {
@@ -36,7 +36,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(localCurrentUserProvider).value;
+    final user = ref.watch(currentUserProvider).value;
     
     if (user == null) {
       return Scaffold(
@@ -301,15 +301,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _updatePreference(String userId, String key, bool value) async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
-    await ref.read(localStorageServiceProvider).updateUser(userId, {
+    await ref.read(storageServiceProvider).updateUser(userId, {
       'preferences': {...user.preferences, key: value},
     });
   }
 
   Future<void> _showTimePicker() async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
     
     final time = await showTimePicker(
@@ -330,7 +330,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _showTitleSelection() async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
     
     final faithJourneyService = ref.read(faithJourneyServiceProvider);
@@ -367,7 +367,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _showBlockedUsers() async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
     
     await showDialog(
@@ -388,7 +388,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       trailing: IconButton(
                         icon: const Icon(Icons.person_add_alt, color: Colors.green),
                         onPressed: () async {
-                          final localStorage = ref.read(localStorageServiceProvider);
+                          final localStorage = ref.read(storageServiceProvider);
                           final blockedUserIds = List<String>.from(user.blockedUserIds);
                           blockedUserIds.remove(blockedUserId);
                           await localStorage.updateUser(user.id, {
@@ -551,7 +551,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
     
     if (confirmed == true) {
-      await ref.read(localAuthServiceProvider).signOut();
+      await ref.read(authServiceProvider).signOut();
       if (mounted) context.go('/welcome');
     }
   }
@@ -577,9 +577,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
     
     if (confirmed == true) {
-      final user = ref.read(localAuthServiceProvider).currentUser;
+      final user = ref.read(authServiceProvider).currentUser;
       if (user != null) {
-        await ref.read(localAuthServiceProvider).deleteAccount();
+        await ref.read(authServiceProvider).deleteAccount();
         if (mounted) context.go('/welcome');
       }
     }

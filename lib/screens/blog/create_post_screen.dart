@@ -5,9 +5,9 @@ import 'package:go_router/go_router.dart';
 import '../../config/theme.dart';
 import '../../models/blog_model.dart';
 import '../../models/user_model.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/moderation_service.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/storage_service.dart';
 
 class CreatePostScreen extends ConsumerStatefulWidget {
   const CreatePostScreen({super.key});
@@ -67,7 +67,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
     });
     
     try {
-      final user = ref.read(localAuthServiceProvider).currentUser;
+      final user = ref.read(authServiceProvider).currentUser;
       if (user == null) {
         throw Exception('User not logged in');
       }
@@ -107,7 +107,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
         updatedAt: DateTime.now(),
       );
       
-      await ref.read(localStorageServiceProvider).createBlogPost(post);
+      await ref.read(storageServiceProvider).createBlogPost(post);
       
       if (mounted) {
         context.go('/blog');
@@ -125,7 +125,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(localCurrentUserProvider).value;
+    final user = ref.watch(currentUserProvider).value;
     
     // Check if user can post
     if (user != null && !(user.role == UserRole.bishop || user.canPostOnBlog)) {

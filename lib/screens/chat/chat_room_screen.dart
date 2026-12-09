@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/theme.dart';
 import '../../models/chat_model.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/moderation_service.dart';
 import '../../widgets/message_bubble.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/storage_service.dart';
 
 class ChatRoomScreen extends ConsumerStatefulWidget {
   final String roomId;
@@ -41,7 +41,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
 
   Future<void> _loadRoom() async {
     try {
-      final room = await ref.read(localStorageServiceProvider).getChatRoom(widget.roomId);
+      final room = await ref.read(storageServiceProvider).getChatRoom(widget.roomId);
       if (room != null) {
         setState(() {
           _room = room;
@@ -50,9 +50,9 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         await _loadMessages();
         
         // Join room
-        final userId = ref.read(localAuthServiceProvider).currentUserId;
+        final userId = ref.read(authServiceProvider).currentUserId;
         if (userId != null) {
-          await ref.read(localStorageServiceProvider).joinChatRoom(room.id, userId);
+          await ref.read(storageServiceProvider).joinChatRoom(room.id, userId);
         }
       }
     } catch (e) {
@@ -64,7 +64,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
 
   Future<void> _loadMessages() async {
     try {
-      final messages = await ref.read(localStorageServiceProvider).getRecentChatMessages(
+      final messages = await ref.read(storageServiceProvider).getRecentChatMessages(
             widget.roomId,
             limit: 50,
           );
@@ -99,7 +99,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
     
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     if (userId == null || _room == null) return;
     
     setState(() {
@@ -126,7 +126,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
       }
       
       // Get user info
-      final user = ref.read(localAuthServiceProvider).currentUser;
+      final user = ref.read(authServiceProvider).currentUser;
       
       // Create message
       final message = ChatMessageModel(
@@ -147,7 +147,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         createdAt: DateTime.now(),
       );
       
-      await ref.read(localStorageServiceProvider).createChatMessage(message);
+      await ref.read(storageServiceProvider).createChatMessage(message);
       
       // Clear message input
       _messageController.clear();
@@ -316,7 +316,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         itemCount: _messages.length,
         itemBuilder: (context, index) {
           final message = _messages[index];
-          final userId = ref.read(localAuthServiceProvider).currentUserId;
+          final userId = ref.read(authServiceProvider).currentUserId;
           final isCurrentUser = message.senderId == userId;
           
           return MessageBubble(

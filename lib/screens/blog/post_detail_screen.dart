@@ -5,9 +5,9 @@ import 'package:intl/intl.dart';
 
 import '../../config/theme.dart';
 import '../../models/blog_model.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/comment_section.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/storage_service.dart';
 
 class PostDetailScreen extends ConsumerStatefulWidget {
   final String postId;
@@ -33,7 +33,7 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
 
   Future<void> _loadPost() async {
     try {
-      final post = await ref.read(localStorageServiceProvider).getBlogPost(widget.postId);
+      final post = await ref.read(storageServiceProvider).getBlogPost(widget.postId);
       if (post != null) {
         setState(() {
           _post = post;
@@ -41,9 +41,9 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
         });
         
         // Check if user has liked or bookmarked this post
-        final userId = ref.read(localAuthServiceProvider).currentUserId;
+        final userId = ref.read(authServiceProvider).currentUserId;
         if (userId != null) {
-          final user = await ref.read(localStorageServiceProvider).getUser(userId);
+          final user = await ref.read(storageServiceProvider).getUser(userId);
           if (user != null) {
             setState(() {
               _isLiked = user.likedVerseIds.contains(post.id);
@@ -53,7 +53,7 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
         }
         
         // Increment view count
-        await ref.read(localStorageServiceProvider).incrementBlogPostViews(widget.postId);
+        await ref.read(storageServiceProvider).incrementBlogPostViews(widget.postId);
       }
     } catch (e) {
       // Handle error
@@ -65,10 +65,10 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
   }
 
   Future<void> _toggleLike() async {
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     if (userId == null || _post == null) return;
     
-    final databaseService = ref.read(localStorageServiceProvider);
+    final databaseService = ref.read(storageServiceProvider);
     
     if (_isLiked) {
       await databaseService.unlikeBlogPost(_post!.id, userId);
@@ -86,10 +86,10 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
   }
 
   Future<void> _toggleBookmark() async {
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     if (userId == null || _post == null) return;
     
-    final databaseService = ref.read(localStorageServiceProvider);
+    final databaseService = ref.read(storageServiceProvider);
     
     if (_isBookmarked) {
       await databaseService.removeBookmarkBlogPost(_post!.id, userId);
@@ -427,7 +427,7 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
             // Follow button (if not current user)
             const Spacer(),
             
-            if (_post!.authorId != ref.read(localAuthServiceProvider).currentUserId)
+            if (_post!.authorId != ref.read(authServiceProvider).currentUserId)
               OutlinedButton(
                 onPressed: () {
                   // Follow author

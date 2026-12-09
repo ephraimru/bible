@@ -5,9 +5,9 @@ import 'package:go_router/go_router.dart';
 import '../../config/theme.dart';
 import '../../models/blog_model.dart';
 import '../../models/user_model.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/blog_post_card.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/storage_service.dart';
 import '../../config/router.dart';
 
 class BlogScreen extends ConsumerStatefulWidget {
@@ -32,7 +32,7 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
 
   Future<void> _loadPosts() async {
     try {
-      final posts = await ref.read(localStorageServiceProvider).getBlogPosts(
+      final posts = await ref.read(storageServiceProvider).getBlogPosts(
             limit: 50,
             featuredOnly: false,
           );
@@ -74,7 +74,7 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(localCurrentUserProvider).value;
+    final user = ref.watch(currentUserProvider).value;
     
     return Scaffold(
       appBar: AppBar(

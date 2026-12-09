@@ -5,10 +5,10 @@ import 'package:go_router/go_router.dart';
 import '../../config/theme.dart';
 import '../../models/user_model.dart';
 import '../../models/premium_model.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/premium_service.dart';
 import '../../services/faith_journey_service.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/storage_service.dart';
 
 class PremiumScreen extends ConsumerStatefulWidget {
   const PremiumScreen({super.key});
@@ -20,7 +20,7 @@ class PremiumScreen extends ConsumerStatefulWidget {
 class _PremiumScreenState extends ConsumerState<PremiumScreen> {
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(localCurrentUserProvider).value;
+    final user = ref.watch(currentUserProvider).value;
     final subscription = ref.watch(currentSubscriptionProvider).value;
     
     if (user == null) {
@@ -601,7 +601,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen> {
   }
 
   Future<void> _purchaseSubscription(SubscriptionPlan plan) async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
     
     final premiumService = ref.read(premiumServiceProvider);
@@ -672,7 +672,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen> {
   }
 
   Future<void> _purchaseBishopAccess() async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
     
     showDialog(
@@ -698,7 +698,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen> {
   }
 
   Future<void> _purchaseLadderSkip() async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
     
     final premiumService = ref.read(premiumServiceProvider);
@@ -717,7 +717,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen> {
       
       if (result) {
         // Update user role
-        await ref.read(localStorageServiceProvider).updateUser(user.id, {
+        await ref.read(storageServiceProvider).updateUser(user.id, {
           'role': UserRole.bishop.name,
           'hasPaidToSkipLadder': true,
           'canPostOnBlog': true,
@@ -849,7 +849,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen> {
   }
 
   Future<void> _showSubscriptionHistory() async {
-    final user = ref.read(localAuthServiceProvider).currentUser;
+    final user = ref.read(authServiceProvider).currentUser;
     if (user == null) return;
     
     final subscriptions = await ref.read(premiumServiceProvider).getSubscriptionHistory(user.id);

@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/theme.dart';
 import '../../models/verse_model.dart';
-import '../../services/local_auth_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/bible_service.dart';
 import '../../widgets/verse_card.dart';
-import '../../services/local_storage_service.dart';
+import '../../services/storage_service.dart';
 
 class VerseDetailScreen extends ConsumerStatefulWidget {
   final String verseId;
@@ -39,9 +39,9 @@ class _VerseDetailScreenState extends ConsumerState<VerseDetailScreen> {
         });
         
         // Check if user has liked or saved this verse
-        final userId = ref.read(localAuthServiceProvider).currentUserId;
+        final userId = ref.read(authServiceProvider).currentUserId;
         if (userId != null) {
-          final user = await ref.read(localStorageServiceProvider).getUser(userId);
+          final user = await ref.read(storageServiceProvider).getUser(userId);
           if (user != null) {
             setState(() {
               _isLiked = user.likedVerseIds.contains(verse.id);
@@ -76,10 +76,10 @@ class _VerseDetailScreenState extends ConsumerState<VerseDetailScreen> {
   }
 
   Future<void> _toggleLike() async {
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     if (userId == null || _verse == null) return;
     
-    final databaseService = ref.read(localStorageServiceProvider);
+    final databaseService = ref.read(storageServiceProvider);
     
     if (_isLiked) {
       await databaseService.unlikeVerse(_verse!.id, userId);
@@ -95,10 +95,10 @@ class _VerseDetailScreenState extends ConsumerState<VerseDetailScreen> {
   }
 
   Future<void> _toggleSave() async {
-    final userId = ref.read(localAuthServiceProvider).currentUserId;
+    final userId = ref.read(authServiceProvider).currentUserId;
     if (userId == null || _verse == null) return;
     
-    final databaseService = ref.read(localStorageServiceProvider);
+    final databaseService = ref.read(storageServiceProvider);
     
     if (_isSaved) {
       await databaseService.unsaveVerse(_verse!.id, userId);

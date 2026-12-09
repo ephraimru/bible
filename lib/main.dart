@@ -1,30 +1,36 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
-import 'services/local_storage_service.dart';
-import 'services/local_auth_service.dart';
+import 'config/supabase_config.dart';
+import 'screens/setup_required_screen.dart';
+import 'services/storage_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  // Initialize local storage service
-  final localStorageService = LocalStorageService();
-  await localStorageService.initialize();
-  
-  // Initialize local auth service
-  final localAuthService = LocalAuthService(
-    localStorageService: localStorageService,
+
+  // This build has no Supabase project to talk to: explain how to fix it.
+  if (!SupabaseConfig.isConfigured) {
+    runApp(const SetupRequiredApp());
+    return;
+  }
+
+  await Supabase.initialize(
+    url: SupabaseConfig.url,
+    anonKey: SupabaseConfig.anonKey,
   );
-  
-  // Set preferred orientations
+
+  // Bible text, daily verses and settings stay on the device.
+  final storageService = StorageService();
+  await storageService.initialize();
+
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
-  
-  // Set system UI overlay style
+
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -33,12 +39,11 @@ void main() async {
       systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
-  
+
   runApp(
     ProviderScope(
       overrides: [
-        localStorageServiceProvider.overrideWithValue(localStorageService),
-        localAuthServiceProvider.overrideWithValue(localAuthService),
+        storageServiceProvider.overrideWithValue(storageService),
       ],
       child: const FaithMissionApp(),
     ),

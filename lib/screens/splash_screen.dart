@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../services/local_auth_service.dart';
+import '../services/auth_service.dart';
 import '../services/mock_bible_service.dart';
 import '../services/faith_journey_service.dart';
 
@@ -26,19 +26,22 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     await mockBibleService.initialize();
     
     // Wait for auth state to be determined
-    await Future.delayed(const Duration(seconds: 2));
+    await Future.delayed(const Duration(milliseconds: 800));
     
-    final authService = ref.read(localAuthServiceProvider);
+    final authService = ref.read(authServiceProvider);
     final userId = authService.currentUserId;
     
     if (userId != null) {
       // User is logged in, check if faith journey exists
       final faithJourneyService = ref.read(faithJourneyServiceProvider);
-      final journey = await faithJourneyService.getFaithJourney(userId);
-      
-      if (journey == null) {
-        // Create faith journey for new user
-        await faithJourneyService.createFaithJourney(userId);
+      try {
+        final journey = await faithJourneyService.getFaithJourney(userId);
+        if (journey == null) {
+          // Create faith journey for new user
+          await faithJourneyService.createFaithJourney(userId);
+        }
+      } catch (_) {
+        // Offline: open the app anyway; this is retried on the next start.
       }
       
       // Navigate to home

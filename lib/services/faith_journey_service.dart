@@ -4,15 +4,15 @@ import 'package:intl/intl.dart';
 
 import '../models/user_model.dart';
 import '../models/faith_journey_model.dart';
-import 'local_storage_service.dart';
+import 'storage_service.dart';
 import 'mock_bible_service.dart';
 import 'notification_service.dart';
-import 'local_auth_service.dart';
+import 'auth_service.dart';
 
 // Faith Journey Service Provider
 final faithJourneyServiceProvider = Provider<FaithJourneyService>((ref) {
   return FaithJourneyService(
-    localStorageService: ref.read(localStorageServiceProvider),
+    storageService: ref.read(storageServiceProvider),
     bibleService: ref.read(mockBibleServiceProvider),
     notificationService: ref.read(notificationServiceProvider),
   );
@@ -20,7 +20,7 @@ final faithJourneyServiceProvider = Provider<FaithJourneyService>((ref) {
 
 // Faith Journey Stream Provider
 final faithJourneyStreamProvider = StreamProvider<FaithJourney?>((ref) {
-  final userId = ref.read(localAuthServiceProvider).currentUserId;
+  final userId = ref.read(authServiceProvider).currentUserId;
   if (userId == null) return Stream.value(null);
   
   return ref.read(faithJourneyServiceProvider).streamFaithJourney(userId);
@@ -35,15 +35,15 @@ final faithJourneyStatsProvider = Provider<FaithJourneyStats?>((ref) {
 });
 
 class FaithJourneyService {
-  final LocalStorageService _localStorageService;
+  final StorageService _storageService;
   final MockBibleService _bibleService;
   final NotificationService _notificationService;
 
   FaithJourneyService({
-    required LocalStorageService localStorageService,
+    required StorageService storageService,
     required MockBibleService bibleService,
     required NotificationService notificationService,
-  })  : _localStorageService = localStorageService,
+  })  : _storageService = storageService,
         _bibleService = bibleService,
         _notificationService = notificationService;
 
@@ -51,12 +51,12 @@ class FaithJourneyService {
 
   /// Get faith journey for a user
   Future<FaithJourney?> getFaithJourney(String userId) async {
-    return _localStorageService.getFaithJourney(userId);
+    return _storageService.getFaithJourney(userId);
   }
 
   /// Stream faith journey for a user
   Stream<FaithJourney?> streamFaithJourney(String userId) {
-    return _localStorageService.streamFaithJourney(userId);
+    return _storageService.streamFaithJourney(userId);
   }
 
   /// Create faith journey for a new user
@@ -70,7 +70,7 @@ class FaithJourneyService {
       lastUpdatedAt: DateTime.now(),
     );
     
-    await _localStorageService.createFaithJourney(journey);
+    await _storageService.createFaithJourney(journey);
   }
 
   /// Get initial progress list for a new user
@@ -118,7 +118,7 @@ class FaithJourneyService {
     required int versesCount,
   }) async {
     // Update reading stats in local storage
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     if (user != null) {
       final stats = ReadingStats.fromJson(user.readingStats);
       final now = DateTime.now();
@@ -137,7 +137,7 @@ class FaithJourneyService {
       final continuesStreak =
           lastDay != null && today.difference(lastDay).inDays == 1;
 
-      await _localStorageService.updateUser(userId, {
+      await _storageService.updateUser(userId, {
         'readingStats': updatedStats.toJson(),
         'lastReadingDate': now,
         if (isNewDay) ...{
@@ -182,7 +182,7 @@ class FaithJourneyService {
         longestStreak = consecutiveDays;
       }
 
-      await _localStorageService.updateFaithJourney(userId, {
+      await _storageService.updateFaithJourney(userId, {
         'versesRead': journey.versesRead + versesCount,
         'chaptersRead': journey.chaptersRead + 1,
         'consecutiveDays': consecutiveDays,
@@ -207,7 +207,7 @@ class FaithJourneyService {
   /// Check role progression
   Future<void> _checkRoleProgression(String userId) async {
     final journey = await getFaithJourney(userId);
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     
     if (journey == null || user == null) return;
     
@@ -240,13 +240,13 @@ class FaithJourneyService {
     
     if (shouldPromote && nextRole != null) {
       // Update user role
-      await _localStorageService.updateUser(userId, {
+      await _storageService.updateUser(userId, {
         'role': nextRole.name,
         'updatedAt': DateTime.now(),
       });
       
       // Update faith journey
-      await _localStorageService.updateFaithJourney(userId, {
+      await _storageService.updateFaithJourney(userId, {
         'currentRole': nextRole.name,
         'hasReached${nextRole.name.capitalize()}': true,
         'updatedAt': DateTime.now(),
@@ -268,7 +268,7 @@ class FaithJourneyService {
   /// Check and send notifications based on progress
   Future<void> _checkAndSendNotifications(String userId) async {
     final journey = await getFaithJourney(userId);
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     
     if (journey == null || user == null) return;
     
@@ -406,7 +406,7 @@ class FaithJourneyService {
     }
     
     // Check for first saved verse
-    final userModel = await _localStorageService.getUser(userId);
+    final userModel = await _storageService.getUser(userId);
     if (userModel != null && userModel.savedVersesCount >= 1 && !achievedMilestoneTypes.contains(FaithMilestoneType.firstSavedVerse)) {
       milestones.add(
         FaithMilestone(
@@ -425,7 +425,7 @@ class FaithJourneyService {
     // Save milestones to faith journey
     if (milestones.isNotEmpty) {
       final allMilestones = [...journey.milestones, ...milestones];
-      await _localStorageService.updateFaithJourney(userId, {
+      await _storageService.updateFaithJourney(userId, {
         'milestones': allMilestones.map((m) => m.toJson()).toList(),
       });
     }
@@ -568,7 +568,7 @@ class FaithJourneyService {
 
   /// Get reading habit for user
   Future<ReadingHabit?> getReadingHabit(String userId) async {
-    return _localStorageService.getReadingHabit(userId);
+    return _storageService.getReadingHabit(userId);
   }
 
   /// Update reading habit
@@ -597,10 +597,10 @@ class FaithJourneyService {
       updates['remindOnOffWorkHours'] = remindOnOffWorkHours;
     }
 
-    if (await _localStorageService.getReadingHabit(userId) == null) {
-      await _localStorageService.createReadingHabit(ReadingHabit(userId: userId));
+    if (await _storageService.getReadingHabit(userId) == null) {
+      await _storageService.createReadingHabit(ReadingHabit(userId: userId));
     }
-    await _localStorageService.updateReadingHabit(userId, updates);
+    await _storageService.updateReadingHabit(userId, updates);
   }
 
   /// Record reading session
@@ -613,7 +613,7 @@ class FaithJourneyService {
         recentSessions.removeAt(0);
       }
       
-      await _localStorageService.updateReadingHabit(session.userId, {
+      await _storageService.updateReadingHabit(session.userId, {
         'recentSessions': recentSessions.map((s) => s.toJson()).toList(),
         'updatedAt': DateTime.now(),
       });
@@ -630,9 +630,9 @@ class FaithJourneyService {
             ? session.endedAt!.difference(session.startedAt).inMinutes
             : 10,
       );
-      await _localStorageService.createReadingHabit(newHabit);
+      await _storageService.createReadingHabit(newHabit);
 
-      await _localStorageService.updateUser(session.userId, {
+      await _storageService.updateUser(session.userId, {
         'readingHours': [session.startedAt.hour],
         'readingDays': [session.startedAt.weekday - 1],
       });
@@ -684,7 +684,7 @@ class FaithJourneyService {
 
   /// Check if user can become a bishop
   Future<bool> canBecomeBishop(String userId) async {
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     if (user == null) return false;
     
     return user.followersCount >= 1000 || user.hasPaidToSkipLadder;
@@ -692,11 +692,11 @@ class FaithJourneyService {
 
   /// Promote user to bishop
   Future<void> promoteToBishop(String userId) async {
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     if (user == null) return;
     
     if (user.followersCount >= 1000) {
-      await _localStorageService.updateUser(userId, {
+      await _storageService.updateUser(userId, {
         'role': UserRole.bishop.name,
         'canPostOnBlog': true,
         'updatedAt': DateTime.now(),
@@ -704,7 +704,7 @@ class FaithJourneyService {
       
       final journey = await getFaithJourney(userId);
       if (journey != null) {
-        await _localStorageService.updateFaithJourney(userId, {
+        await _storageService.updateFaithJourney(userId, {
           'currentRole': UserRole.bishop.name,
           'hasReachedBishop': true,
           'canPostOnBlog': true,
@@ -716,14 +716,14 @@ class FaithJourneyService {
 
   /// Set user's chosen title
   Future<void> setChosenTitle(String userId, String title) async {
-    await _localStorageService.updateUser(userId, {
+    await _storageService.updateUser(userId, {
       'chosenTitle': title,
       'updatedAt': DateTime.now(),
     });
     
     final journey = await getFaithJourney(userId);
     if (journey != null) {
-      await _localStorageService.updateFaithJourney(userId, {
+      await _storageService.updateFaithJourney(userId, {
         'chosenTitle': title,
         'updatedAt': DateTime.now(),
       });
@@ -732,7 +732,7 @@ class FaithJourneyService {
 
   /// Get available titles for user
   Future<List<String>> getAvailableTitles(String userId) async {
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     if (user == null) return [];
     
     final currentRole = user.role;

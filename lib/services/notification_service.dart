@@ -3,22 +3,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest.dart' as tz_data;
 
-import 'local_storage_service.dart';
+import 'storage_service.dart';
 
 // Notification Service Provider
 final notificationServiceProvider = Provider<NotificationService>((ref) {
   return NotificationService(
-    localStorageService: ref.read(localStorageServiceProvider),
+    storageService: ref.read(storageServiceProvider),
   );
 });
 
 class NotificationService {
-  final LocalStorageService _localStorageService;
+  final StorageService _storageService;
   final FlutterLocalNotificationsPlugin _notificationsPlugin;
 
   NotificationService({
-    required LocalStorageService localStorageService,
-  })  : _localStorageService = localStorageService,
+    required StorageService storageService,
+  })  : _storageService = storageService,
         _notificationsPlugin = FlutterLocalNotificationsPlugin();
 
   // Initialize notifications
@@ -36,7 +36,6 @@ class NotificationService {
       requestAlertPermission: true,
       requestBadgePermission: true,
       requestSoundPermission: true,
-      onDidReceiveLocalNotification: null,
     );
     
     const initSettings = InitializationSettings(
@@ -227,9 +226,7 @@ class NotificationService {
       tz.TZDateTime.from(scheduledTime, tz.local),
       notificationDetails,
       payload: payload,
-      androidAllowWhileIdle: true,
-      uiLocalNotificationDateInterpretation: 
-          UILocalNotificationDateInterpretation.absoluteTime,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       matchDateTimeComponents: DateTimeComponents.time,
     );
   }
@@ -525,7 +522,7 @@ class NotificationService {
     required String userId,
     required Map<String, bool> preferences,
   }) async {
-    await _localStorageService.updateUser(userId, {
+    await _storageService.updateUser(userId, {
       'preferences': {'notifications': preferences},
       'updatedAt': DateTime.now(),
     });
@@ -533,7 +530,7 @@ class NotificationService {
 
   /// Get notification preferences
   Future<Map<String, bool>> getNotificationPreferences(String userId) async {
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     
     if (user == null) {
       return {

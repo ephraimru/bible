@@ -1,21 +1,22 @@
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/user_model.dart';
 import '../models/premium_model.dart';
 import 'database_service.dart';
-import 'local_storage_service.dart';
-import 'local_auth_service.dart';
+import 'storage_service.dart';
+import 'auth_service.dart';
 
 // Premium Service Provider
 final premiumServiceProvider = Provider<PremiumService>((ref) {
   return PremiumService(
-    localStorageService: ref.read(localStorageServiceProvider),
+    storageService: ref.read(storageServiceProvider),
   );
 });
 
 // Active subscription of the signed-in user; refreshes when the user changes.
 final currentSubscriptionProvider = FutureProvider<Subscription?>((ref) async {
-  final userId = ref.watch(localCurrentUserProvider.select((user) => user.value?.id));
+  final userId = ref.watch(currentUserProvider.select((user) => user.value?.id));
   if (userId == null) return null;
   return ref.read(premiumServiceProvider).getActiveSubscription(userId);
 });
@@ -27,7 +28,7 @@ final availableProductsProvider = FutureProvider<List<dynamic>>((ref) async {
 });
 
 class PremiumService {
-  final LocalStorageService _localStorageService;
+  final StorageService _storageService;
 
   // Product IDs (for future Firebase mode)
   static const basicMonthly = 'faith_mission_basic_monthly';
@@ -56,11 +57,11 @@ class PremiumService {
   static const double ladderSkipPrice = 49.99;
 
   PremiumService({
-    required LocalStorageService localStorageService,
-  })  : _localStorageService = localStorageService;
+    required StorageService storageService,
+  })  : _storageService = storageService;
 
   String? get _currentUserId =>
-      _localStorageService.getAppSetting<String>('current_user_id');
+      Supabase.instance.client.auth.currentUser?.id;
 
   /// Simulated purchase of [plan] for the signed-in user (local mode has no
   /// payment provider). Returns false if nobody is signed in.
@@ -85,9 +86,9 @@ class PremiumService {
   Future<bool> purchaseLadderSkip() async {
     final userId = _currentUserId;
     if (userId == null) return false;
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     final now = DateTime.now();
-    await _localStorageService.createPayment(Payment(
+    await _storageService.createPayment(Payment(
       id: '',
       userId: userId,
       amount: ladderSkipPrice,
@@ -120,7 +121,7 @@ class PremiumService {
 
   // Get active subscription
   Future<Subscription?> getActiveSubscription(String userId) async {
-    return _localStorageService.getActiveSubscription(userId);
+    return _storageService.getActiveSubscription(userId);
   }
 
   // Stream active subscription
@@ -144,9 +145,9 @@ class PremiumService {
     required UserRole toRole,
   }) async {
     // In local mode, just update the user's role
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     if (user != null) {
-      await _localStorageService.updateUser(userId, {
+      await _storageService.updateUser(userId, {
         'role': toRole.name,
         'hasPaidToSkipLadder': true,
         'canPostOnBlog': true,
@@ -154,9 +155,9 @@ class PremiumService {
       });
       
       // Update faith journey if it exists
-      final journey = await _localStorageService.getFaithJourney(userId);
+      final journey = await _storageService.getFaithJourney(userId);
       if (journey != null) {
-        await _localStorageService.updateFaithJourney(userId, {
+        await _storageService.updateFaithJourney(userId, {
           'currentRole': toRole.name,
           'hasReached${toRole.name.capitalize()}': true,
           'hasPaidToSkip': true,
@@ -182,13 +183,13 @@ class PremiumService {
         completedAt: DateTime.now(),
       );
       
-      await _localStorageService.createPayment(payment);
+      await _storageService.createPayment(payment);
     }
   }
 
   // Update premium tier
   Future<void> updatePremiumTier(String userId, PremiumTier tier) async {
-    await _localStorageService.updateUser(userId, {
+    await _storageService.updateUser(userId, {
       'premiumTier': tier.name,
       'updatedAt': DateTime.now(),
     });
@@ -196,7 +197,7 @@ class PremiumService {
 
   // Get premium features for user
   Future<Map<String, bool>> getPremiumFeatures(String userId) async {
-    final user = await _localStorageService.getUser(userId);
+    final user = await _storageService.getUser(userId);
     if (user == null) return {};
     
     return {
@@ -220,12 +221,12 @@ class PremiumService {
 
   // Get subscription history
   Future<List<Subscription>> getSubscriptionHistory(String userId) async {
-    return _localStorageService.getUserSubscriptions(userId);
+    return _storageService.getUserSubscriptions(userId);
   }
 
   // Get payment history
   Future<List<Payment>> getPaymentHistory(String userId) =>
-      _localStorageService.getUserPayments(userId);
+      _storageService.getUserPayments(userId);
 
   // Create subscription (simulated for local mode)
   Future<String> createSubscription({
@@ -248,15 +249,15 @@ class PremiumService {
       updatedAt: DateTime.now(),
     );
     
-    final subscriptionId = await _localStorageService.createSubscription(subscription);
+    final subscriptionId = await _storageService.createSubscription(subscription);
     await updatePremiumTier(userId, premiumTierForPlan(plan));
     return subscriptionId;
   }
 
   // Cancel subscription (simulated for local mode)
   Future<void> cancelSubscription(String subscriptionId) async {
-    final subscription = await _localStorageService.getSubscription(subscriptionId);
-    await _localStorageService.updateSubscription(subscriptionId, {
+    final subscription = await _storageService.getSubscription(subscriptionId);
+    await _storageService.updateSubscription(subscriptionId, {
       'isActive': false,
       'isCancelled': true,
       'autoRenew': false,
