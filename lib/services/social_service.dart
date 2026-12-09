@@ -1,10 +1,10 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_service.dart';
 
 final socialServiceProvider = Provider<SocialService>((ref) {
-  return SocialService(ref.read(firestoreProvider));
+  return SocialService(ref.read(supabaseClientProvider));
 });
 
 /// A member's public profile, as other members see it.
@@ -27,81 +27,60 @@ class MemberProfile {
 
   String get fullName => chosenTitle == null ? displayName : '$chosenTitle $displayName';
 
-  factory MemberProfile.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final d = doc.data() ?? const {};
-    return MemberProfile(
-      uid: doc.id,
-      displayName: (d['displayName'] as String?) ?? 'Member',
-      bio: d['bio'] as String?,
-      chosenTitle: d['chosenTitle'] as String?,
-      role: (d['role'] as String?) ?? 'believer',
-      followersCount: (d['followersCount'] as num?)?.toInt() ?? 0,
-    );
-  }
+  factory MemberProfile.fromRow(Map<String, dynamic> row) => MemberProfile(
+        uid: row['id'] as String,
+        displayName: (row['display_name'] as String?) ?? 'Member',
+        bio: row['bio'] as String?,
+        chosenTitle: row['chosen_title'] as String?,
+        role: (row['role'] as String?) ?? 'believer',
+        followersCount: (row['followers_count'] as num?)?.toInt() ?? 0,
+      );
 }
 
-/// Following other members.
+/// Following other members (table `follows`).
 ///
-/// - `users/{uid}/followers/{followerUid}`: one document per follower.
-///   Creating or deleting it must change `users/{uid}.followersCount` by
-///   exactly one in the same write (enforced by firestore.rules), so the
-///   count can't be inflated.
-/// - `users/{uid}/following/{targetUid}`: the member's own list of who they
-///   follow, for showing "Following" and the following count.
-///
-/// Members reach Bishop automatically at [bishopFollowers] followers.
+/// The database keeps each member's `followers_count`, promotes members to
+/// Bishop at [bishopFollowers] followers and notifies them of new followers;
+/// the app only adds and removes follow rows.
 class SocialService {
-  SocialService(this._db);
+  SocialService(this._client);
 
-  final FirebaseFirestore _db;
+  final SupabaseClient _client;
 
   static const int bishopFollowers = 1000;
 
-  DocumentReference<Map<String, dynamic>> _user(String uid) => _db.collection('users').doc(uid);
+  Stream<MemberProfile?> watchProfile(String uid) => _client
+      .from('profiles')
+      .stream(primaryKey: ['id'])
+      .eq('id', uid)
+      .map((rows) => rows.isEmpty ? null : MemberProfile.fromRow(rows.first));
 
-  Stream<MemberProfile?> watchProfile(String uid) =>
-      _user(uid).snapshots().map((d) => d.exists ? MemberProfile.fromDoc(d) : null);
+  /// Ids of the members [uid] follows, live.
+  Stream<Set<String>> watchFollowing(String uid) => _client
+      .from('follows')
+      .stream(primaryKey: ['follower_id', 'followee_id'])
+      .eq('follower_id', uid)
+      .map((rows) => rows.map((r) => r['followee_id'] as String).toSet());
 
   Stream<bool> watchIsFollowing({required String me, required String target}) =>
-      _user(target).collection('followers').doc(me).snapshots().map((d) => d.exists);
+      watchFollowing(me).map((ids) => ids.contains(target));
 
-  Stream<int> watchFollowingCount(String uid) =>
-      _user(uid).collection('following').snapshots().map((s) => s.size);
+  Stream<int> watchFollowingCount(String uid) => watchFollowing(uid).map((ids) => ids.length);
 
   Future<void> follow({required String me, required String target}) async {
     if (me == target) return;
-    final follower = _user(target).collection('followers').doc(me);
-    if ((await follower.get()).exists) return; // already following
-    final batch = _db.batch();
-    batch.set(follower, {'followerId': me, 'createdAt': FieldValue.serverTimestamp()});
-    batch.update(_user(target), {'followersCount': FieldValue.increment(1)});
-    batch.set(_user(me).collection('following').doc(target), {
-      'targetId': target,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    await batch.commit();
+    await _client
+        .from('follows')
+        .upsert({'follower_id': me, 'followee_id': target}, ignoreDuplicates: true);
   }
 
-  Future<void> unfollow({required String me, required String target}) async {
-    final follower = _user(target).collection('followers').doc(me);
-    final batch = _db.batch();
-    if ((await follower.get()).exists) {
-      batch.delete(follower);
-      batch.update(_user(target), {'followersCount': FieldValue.increment(-1)});
-    }
-    batch.delete(_user(me).collection('following').doc(target));
-    await batch.commit();
-  }
+  Future<void> unfollow({required String me, required String target}) =>
+      _client.from('follows').delete().match({'follower_id': me, 'followee_id': target});
 
-  /// Unfollows everyone [me] follows (used when deleting an account).
-  Future<void> unfollowAll(String me) async {
-    final following = await _user(me).collection('following').get();
-    for (final doc in following.docs) {
-      try {
-        await unfollow(me: me, target: doc.id);
-      } catch (_) {
-        await doc.reference.delete(); // the other member's profile is gone
-      }
-    }
+  /// Public names for a set of member ids (for the blocked-people list).
+  Future<Map<String, String>> displayNames(Iterable<String> ids) async {
+    if (ids.isEmpty) return {};
+    final rows = await _client.from('profiles').select('id, display_name').inFilter('id', ids.toList());
+    return {for (final r in rows) r['id'] as String: r['display_name'] as String};
   }
 }

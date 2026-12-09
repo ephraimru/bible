@@ -14,8 +14,8 @@ final premiumServiceProvider = Provider<PremiumService>((ref) {
 ///
 /// Every app feature is currently free. The one exception is skipping the
 /// faith-journey ladder straight to Bishop, which the admin arranges outside
-/// the app and then grants by setting `role: "bishop"` on the user's profile
-/// in the Firebase console (users/{uid}). The app picks the change up live.
+/// the app and then grants by setting `role` to `bishop` on the member's row
+/// in the `profiles` table (Supabase dashboard). The app picks it up live.
 /// The Google Play build ([AppConfig.isPlayStoreBuild]) shows no payment
 /// instructions, because Play requires in-app features to be sold through
 /// Google Play Billing.

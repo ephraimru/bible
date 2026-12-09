@@ -58,6 +58,19 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
       if (mounted) {
         context.go('/home');
       }
+    } on EmailConfirmationRequired catch (e) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Check your email'),
+          content: Text(e.message),
+          actions: [
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
+          ],
+        ),
+      );
+      if (mounted) context.go('/login');
     } catch (e) {
       if (mounted) setState(() {
         _errorMessage = e.toString().replaceFirst('Exception: ', '');

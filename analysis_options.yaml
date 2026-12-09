@@ -5,7 +5,6 @@ analyzer:
     - '**/*.g.dart'
     - '**/*.freezed.dart'
     - '**/generated_plugin_registrant.dart'
-    - '**/firebase_options.dart'
     - build/**
     - android/**
     - ios/**

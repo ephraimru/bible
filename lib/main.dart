@@ -1,34 +1,26 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
-import 'firebase_options.dart';
+import 'config/supabase_config.dart';
 import 'services/auth_service.dart';
 import 'services/local_storage_service.dart';
 
-/// Build with `--dart-define=USE_FIREBASE_EMULATOR=true` to use the local
-/// Firebase Emulator Suite (`firebase emulators:start`) instead of the real
-/// project. Set FIREBASE_EMULATOR_HOST for a device on the network.
-const bool _useEmulator = bool.fromEnvironment('USE_FIREBASE_EMULATOR');
-const String _emulatorHost =
-    String.fromEnvironment('FIREBASE_EMULATOR_HOST', defaultValue: 'localhost');
-
-Future<void> _initFirebase() async {
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  if (_useEmulator) {
-    await FirebaseAuth.instance.useAuthEmulator(_emulatorHost, 9099);
-    FirebaseFirestore.instance.useFirestoreEmulator(_emulatorHost, 8080);
-  } else if (!DefaultFirebaseOptions.isConfigured) {
-    debugPrint('Firebase is not configured: see docs/firebase-setup.md. '
-        'Accounts, blog and chat will not work until it is.');
+/// Connects to Supabase. Without a configured project (see
+/// docs/supabase-setup.md) it still starts, using a placeholder address, so
+/// the Bible works offline and sign-in explains what's missing.
+Future<void> _initSupabase() async {
+  if (!SupabaseConfig.isConfigured) {
+    debugPrint('Supabase is not configured: see docs/supabase-setup.md. '
+        'Accounts, blog, chat and notifications will not work until it is.');
   }
-  // Wait for a saved sign-in to be restored so the first screen is right.
-  await FirebaseAuth.instance.authStateChanges().first;
+  await Supabase.initialize(
+    url: SupabaseConfig.isConfigured ? SupabaseConfig.url : 'https://not-configured.invalid',
+    anonKey: SupabaseConfig.isConfigured ? SupabaseConfig.anonKey : 'not-configured',
+  );
 }
 
 void main() async {
@@ -38,12 +30,10 @@ void main() async {
   final localStorageService = LocalStorageService();
   await localStorageService.initialize();
   
-  await _initFirebase();
+  await _initSupabase();
   final authService = AuthService(
-    auth: FirebaseAuth.instance,
-    firestore: FirebaseFirestore.instance,
+    client: Supabase.instance.client,
     localStorageService: localStorageService,
-    isBackendConfigured: _useEmulator || DefaultFirebaseOptions.isConfigured,
   );
   
   // Set preferred orientations (no-op on web/desktop)

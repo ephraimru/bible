@@ -13,7 +13,7 @@ class AppConfig {
   /// `--dart-define=DISTRIBUTION=play`: it keeps "skip to Bishop" locked and
   /// shows no outside-payment instructions, as Google Play's payments policy
   /// requires. Any other build (e.g. an APK shared directly) shows how to
-  /// contact the admin, who then grants Bishop in the Firebase console.
+  /// contact the admin, who then grants Bishop in the Supabase dashboard.
   static const String distribution =
       String.fromEnvironment('DISTRIBUTION', defaultValue: 'direct');
 

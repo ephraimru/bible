@@ -1,5 +1,5 @@
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -105,9 +105,10 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
       if (mounted) {
         context.go('/blog/post/$postId');
       }
-    } on FirebaseException catch (e) {
+    } on PostgrestException catch (e) {
       setState(() {
-        _errorMessage = e.code == 'permission-denied'
+        // 42501 = blocked by the database's row-level security
+        _errorMessage = e.code == '42501'
             ? 'Only Bishops can publish posts.'
             : 'Could not publish. Check your internet connection and try again.';
       });

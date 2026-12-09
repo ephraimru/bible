@@ -1,22 +1,20 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../config/supabase_config.dart';
 import '../models/user_model.dart';
 import 'local_storage_service.dart';
 import 'progress_sync_service.dart';
-import 'social_service.dart';
 
-final firebaseAuthProvider = Provider<FirebaseAuth>((ref) => FirebaseAuth.instance);
-final firestoreProvider = Provider<FirebaseFirestore>((ref) => FirebaseFirestore.instance);
+/// The Supabase client. Overridden in `main.dart` (and in tests).
+final supabaseClientProvider = Provider<sb.SupabaseClient>((ref) => sb.Supabase.instance.client);
 
 final authServiceProvider = Provider<AuthService>((ref) {
   final service = AuthService(
-    auth: ref.read(firebaseAuthProvider),
-    firestore: ref.read(firestoreProvider),
+    client: ref.read(supabaseClientProvider),
     localStorageService: ref.read(localStorageServiceProvider),
   );
   ref.onDispose(service.dispose);
@@ -50,37 +48,66 @@ class AuthException implements Exception {
   String toString() => message;
 }
 
-/// Accounts with Firebase Authentication (email and password).
+/// Sign-up worked, but the project requires confirming the email first.
+class EmailConfirmationRequired extends AuthException {
+  EmailConfirmationRequired(String email)
+      : super('We sent a confirmation link to $email. Open it on this phone, then log in.');
+}
+
+/// Accounts with Supabase Auth (email and password).
 ///
-/// Each account has a public profile at `users/{uid}` in Firestore (name,
-/// role, title, bio; never the email) and a copy on the device that the
-/// offline features (reading progress, saved verses, settings) use.
+/// Each account has a public profile row in `profiles` (name, title, bio,
+/// role, follower count; never the email), created by the database at
+/// sign-up, and a copy on the device that the offline features use.
 ///
-/// Bishop status is controlled by the admin in Firestore and only flows from
-/// Firestore to the device. Name, bio, title and the reading-based roles
-/// (Preacher, Shepherd) flow from the device to Firestore.
+/// Bishop status, follower counts and the paid flag are controlled by the
+/// database (admin or 1,000 followers) and only flow to the device. Name,
+/// bio, title and the reading-based roles flow from the device.
 class AuthService {
   AuthService({
-    required FirebaseAuth auth,
-    required FirebaseFirestore firestore,
+    required sb.SupabaseClient client,
     required LocalStorageService localStorageService,
-    this.isBackendConfigured = true,
-  })  : _auth = auth,
-        _firestore = firestore,
+    bool? isBackendConfigured,
+  })  : _client = client,
         _storage = localStorageService,
-        _progressSync = ProgressSyncService(firestore, localStorageService),
-        _social = SocialService(firestore) {
-    final user = _auth.currentUser;
-    if (user != null) _currentUser = _storage.getUserSync(user.uid);
-    _authSub = _auth.authStateChanges().listen(_onAuthChanged);
+        isBackendConfigured = isBackendConfigured ?? SupabaseConfig.isConfigured,
+        _progressSync = ProgressSyncService(client, localStorageService) {
+    final user = _client.auth.currentUser;
+    if (user != null) _currentUser = _storage.getUserSync(user.id);
+    _authSub = _client.auth.onAuthStateChange.listen(
+      (state) => _onAuthChanged(state.event, state.session?.user),
+      onError: (Object e) => debugPrint('Auth state error: $e'),
+    );
   }
 
   static const int minPasswordLength = 6;
   static const bool isGoogleSignInAvailable = false;
 
-  /// False in builds made before a Firebase project was connected: sign-in
+  /// False in builds made before a Supabase project was connected: sign-in
   /// then explains that online accounts aren't available yet.
   final bool isBackendConfigured;
+
+  final sb.SupabaseClient _client;
+  final LocalStorageService _storage;
+  final ProgressSyncService _progressSync;
+  final _authStateController = StreamController<UserModel?>.broadcast();
+  final _passwordRecoveryController = StreamController<void>.broadcast();
+
+  StreamSubscription<sb.AuthState>? _authSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _remoteSub;
+  StreamSubscription<UserModel?>? _localSub;
+  UserModel? _currentUser;
+  String? _syncingUid;
+
+  Stream<UserModel?> get authStateChanges => _authStateController.stream;
+
+  /// Fires when the user opened a password-reset link: show "set a new
+  /// password".
+  Stream<void> get passwordRecovery => _passwordRecoveryController.stream;
+
+  UserModel? get currentUser => _currentUser;
+  String? get currentUserId => _client.auth.currentUser?.id;
+  bool get isLoggedIn => _client.auth.currentUser != null;
 
   void _requireBackend() {
     if (!isBackendConfigured) {
@@ -91,43 +118,31 @@ class AuthService {
     }
   }
 
-  final FirebaseAuth _auth;
-  final FirebaseFirestore _firestore;
-  final LocalStorageService _storage;
-  final ProgressSyncService _progressSync;
-  final SocialService _social;
-  final _authStateController = StreamController<UserModel?>.broadcast();
-
-  StreamSubscription<User?>? _authSub;
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _remoteSub;
-  StreamSubscription<UserModel?>? _localSub;
-  UserModel? _currentUser;
-
-  Stream<UserModel?> get authStateChanges => _authStateController.stream;
-  UserModel? get currentUser => _currentUser;
-  String? get currentUserId => _auth.currentUser?.uid;
-  bool get isLoggedIn => _auth.currentUser != null;
-
-  DocumentReference<Map<String, dynamic>> _profileDoc(String uid) =>
-      _firestore.collection('users').doc(uid);
-
   // ------------------------------------------------------------ session
 
-  Future<void> _onAuthChanged(User? user) async {
+  Future<void> _onAuthChanged(sb.AuthChangeEvent event, sb.User? user) async {
+    if (event == sb.AuthChangeEvent.passwordRecovery) {
+      _passwordRecoveryController.add(null);
+    }
+    if (user == null) {
+      await _stopSync();
+      _setCurrentUser(null);
+      return;
+    }
+    if (_syncingUid == user.id && _currentUser?.id == user.id) return; // token refresh etc.
+    await _stopSync();
+    _setCurrentUser(await _ensureLocalUser(user));
+    _startProfileSync(user.id);
+    unawaited(_progressSync.start(user.id));
+  }
+
+  Future<void> _stopSync() async {
+    _syncingUid = null;
     await _remoteSub?.cancel();
     await _localSub?.cancel();
     _remoteSub = null;
     _localSub = null;
-    if (user == null) {
-      await _progressSync.stop();
-      _setCurrentUser(null);
-      return;
-    }
-    _setCurrentUser(await _ensureLocalUser(user));
-    _startProfileSync(user.uid);
-    // Bring reading progress from the member's other devices (and keep it
-    // in step from now on).
-    unawaited(_progressSync.start(user.uid));
+    await _progressSync.stop();
   }
 
   void _setCurrentUser(UserModel? user) {
@@ -135,14 +150,15 @@ class AuthService {
     if (!_authStateController.isClosed) _authStateController.add(user);
   }
 
-  Future<UserModel> _ensureLocalUser(User user, {String? displayName}) async {
-    final existing = await _storage.getUser(user.uid);
+  Future<UserModel> _ensureLocalUser(sb.User user, {String? displayName}) async {
+    final existing = await _storage.getUser(user.id);
     if (existing != null) return existing;
     final now = DateTime.now();
+    final metaName = user.userMetadata?['display_name'] as String?;
     final created = UserModel(
-      id: user.uid,
+      id: user.id,
       email: user.email ?? '',
-      displayName: displayName ?? user.displayName ?? (user.email ?? 'Friend').split('@').first,
+      displayName: displayName ?? metaName ?? (user.email ?? 'Friend').split('@').first,
       createdAt: now,
       updatedAt: now,
     );
@@ -150,74 +166,58 @@ class AuthService {
     return created;
   }
 
-  static Map<String, dynamic> _publicFields(UserModel u) => {
-        'displayName': u.displayName,
-        'bio': u.bio,
-        'chosenTitle': u.chosenTitle,
-        // The device may only report reading-based roles; Bishop is granted
-        // by the admin in Firestore (firestore.rules enforces this).
-        if (u.role != UserRole.bishop) 'role': u.role.name,
-      };
-
   void _startProfileSync(String uid) {
-    // Firestore -> device
-    _remoteSub = _profileDoc(uid).snapshots().listen((snap) async {
+    _syncingUid = uid;
+
+    // Database -> device
+    _remoteSub = _client
+        .from('profiles')
+        .stream(primaryKey: ['id'])
+        .eq('id', uid)
+        .listen((rows) async {
+      if (rows.isEmpty) return;
       final local = await _storage.getUser(uid);
       if (local == null) return;
-      if (!snap.exists) {
-        await _createRemoteProfile(local);
-        return;
-      }
-      final data = snap.data()!;
-      final followers = (data['followersCount'] as num?)?.toInt() ?? 0;
-      var remoteRole = UserRole.values.asNameMap()[data['role']] ?? UserRole.believer;
-
-      // 1,000+ verified followers: promote to Bishop (firestore.rules checks
-      // the count, so this can't be faked).
-      if (remoteRole != UserRole.bishop && followers >= SocialService.bishopFollowers) {
-        try {
-          await _profileDoc(uid).update({'role': UserRole.bishop.name});
-          remoteRole = UserRole.bishop;
-        } catch (e) {
-          debugPrint('Automatic Bishop promotion failed: $e');
-        }
-      }
+      final data = rows.first;
+      final followers = (data['followers_count'] as num?)?.toInt() ?? 0;
+      final remoteRole = UserRole.values.asNameMap()[data['role']] ?? UserRole.believer;
 
       final updates = <String, dynamic>{};
-      final remoteBishop = remoteRole == UserRole.bishop;
-      final localBishop = local.role == UserRole.bishop;
-      if (remoteBishop != localBishop) {
-        updates['role'] = remoteBishop ? UserRole.bishop : remoteRole;
+      if ((remoteRole == UserRole.bishop) != (local.role == UserRole.bishop)) {
+        updates['role'] = remoteRole;
       }
       if (followers != local.followersCount) updates['followersCount'] = followers;
-      for (final flag in ['hasPaidToSkipLadder', 'canPostOnBlog']) {
-        final remote = data[flag] == true;
-        final current = flag == 'hasPaidToSkipLadder' ? local.hasPaidToSkipLadder : local.canPostOnBlog;
-        if (remote != current) updates[flag] = remote;
+      if ((data['has_paid_to_skip_ladder'] == true) != local.hasPaidToSkipLadder) {
+        updates['hasPaidToSkipLadder'] = data['has_paid_to_skip_ladder'] == true;
       }
-      for (final field in ['displayName', 'bio', 'chosenTitle']) {
-        final remote = data[field];
-        final current = switch (field) {
-          'displayName' => local.displayName,
-          'bio' => local.bio,
-          _ => local.chosenTitle,
-        };
-        if (remote is String && remote.isNotEmpty && remote != current) updates[field] = remote;
+      if ((data['can_post_on_blog'] == true) != local.canPostOnBlog) {
+        updates['canPostOnBlog'] = data['can_post_on_blog'] == true;
       }
+      const fields = {'display_name': 'displayName', 'bio': 'bio', 'chosen_title': 'chosenTitle'};
+      final localJson = local.toJson();
+      fields.forEach((column, field) {
+        final remote = data[column];
+        if (remote is String && remote.isNotEmpty && remote != localJson[field]) updates[field] = remote;
+      });
       await _syncJourney(uid, followers: followers, role: remoteRole);
       if (updates.isNotEmpty) await _storage.updateUser(uid, updates);
+      if (uid == currentUserId) _setCurrentUser(await _storage.getUser(uid));
     }, onError: (Object e) => debugPrint('Profile sync failed: $e'));
 
-    // device -> Firestore
+    // Device -> database (name, bio, title, reading role)
     _localSub = _storage.streamUser(uid).skip(1).listen((local) async {
       if (local == null) return;
       try {
-        final snap = await _profileDoc(uid).get();
-        final data = snap.data() ?? {};
-        final changes = Map.of(_publicFields(local))
-          ..removeWhere((k, v) => data[k] == v);
-        if (data['role'] == UserRole.bishop.name) changes.remove('role');
-        if (changes.isNotEmpty) await _profileDoc(uid).set(changes, SetOptions(merge: true));
+        final row = await _client.from('profiles').select().eq('id', uid).maybeSingle();
+        if (row == null) return;
+        final changes = <String, dynamic>{
+          if (row['display_name'] != local.displayName) 'display_name': local.displayName,
+          if (row['bio'] != local.bio) 'bio': local.bio,
+          if (row['chosen_title'] != local.chosenTitle) 'chosen_title': local.chosenTitle,
+          if (row['role'] != 'bishop' && local.role != UserRole.bishop && row['role'] != local.role.name)
+            'role': local.role.name,
+        };
+        if (changes.isNotEmpty) await _client.from('profiles').update(changes).eq('id', uid);
       } catch (e) {
         debugPrint('Profile upload failed: $e');
       }
@@ -246,44 +246,37 @@ class AuthService {
     if (updates.isNotEmpty) await _storage.updateFaithJourney(uid, updates);
   }
 
-  Future<void> _createRemoteProfile(UserModel user) async {
-    await _profileDoc(user.id).set({
-      ..._publicFields(user),
-      'role': user.role == UserRole.bishop ? UserRole.believer.name : user.role.name,
-      'hasPaidToSkipLadder': false,
-      'canPostOnBlog': false,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-  }
-
   // ------------------------------------------------------------- errors
 
   static AuthException _friendly(Object e) {
     if (e is AuthException) return e;
-    if (e is FirebaseAuthException) {
-      switch (e.code) {
-        case 'email-already-in-use':
-          return AuthException('An account with this email already exists');
-        case 'invalid-email':
-          return AuthException('Please enter a valid email address');
-        case 'weak-password':
-          return AuthException('Password must be at least $minPasswordLength characters');
-        case 'user-not-found':
-        case 'wrong-password':
-        case 'invalid-credential':
-          return AuthException('Incorrect email or password');
-        case 'user-disabled':
-          return AuthException('This account has been disabled');
-        case 'too-many-requests':
-          return AuthException('Too many attempts. Please wait a moment and try again');
-        case 'network-request-failed':
-          return AuthException('No internet connection. Please check your connection and try again');
-        case 'requires-recent-login':
-          return AuthException('For your security, please sign out, sign in again, and retry');
-      }
-      return AuthException(e.message ?? 'Something went wrong. Please try again');
+    if (e is sb.AuthRetryableFetchException) {
+      return AuthException('No internet connection. Please check your connection and try again');
     }
-    return AuthException('Something went wrong. Please try again');
+    if (e is sb.AuthException) {
+      final code = e.code ?? '';
+      final message = e.message.toLowerCase();
+      if (code == 'invalid_credentials' || message.contains('invalid login credentials')) {
+        return AuthException('Incorrect email or password');
+      }
+      if (code == 'user_already_exists' || message.contains('already registered')) {
+        return AuthException('An account with this email already exists');
+      }
+      if (code == 'email_not_confirmed' || message.contains('email not confirmed')) {
+        return AuthException('Please confirm your email first: open the link we sent you, then log in');
+      }
+      if (code == 'weak_password' || message.contains('password should be')) {
+        return AuthException('Password must be at least $minPasswordLength characters');
+      }
+      if (code == 'email_address_invalid' || message.contains('invalid format')) {
+        return AuthException('Please enter a valid email address');
+      }
+      if (code.startsWith('over_') || e.statusCode == '429') {
+        return AuthException('Too many attempts. Please wait a moment and try again');
+      }
+      return AuthException(e.message);
+    }
+    return AuthException('Something went wrong. Please check your connection and try again');
   }
 
   // ---------------------------------------------------------- public API
@@ -300,24 +293,26 @@ class AuthService {
     if (password.length < minPasswordLength) {
       throw AuthException('Password must be at least $minPasswordLength characters');
     }
+    final sb.AuthResponse response;
     try {
-      final cred = await _auth.createUserWithEmailAndPassword(
+      response = await _client.auth.signUp(
         email: email.trim(),
         password: password,
+        data: {'display_name': name},
+        emailRedirectTo: kIsWeb ? null : SupabaseConfig.authRedirectUrl,
       );
-      final user = cred.user!;
-      await user.updateDisplayName(name);
-      // Firebase may announce the new account (and we may create the device
-      // copy) before the name is attached, so set the name explicitly.
-      await _ensureLocalUser(user, displayName: name);
-      await _storage.updateUser(user.uid, {'displayName': name});
-      final local = (await _storage.getUser(user.uid))!;
-      await _createRemoteProfile(local);
-      _setCurrentUser(local);
-      return local;
     } catch (e) {
       throw _friendly(e);
     }
+    final user = response.user;
+    if (response.session == null || user == null) {
+      throw EmailConfirmationRequired(email.trim());
+    }
+    await _ensureLocalUser(user, displayName: name);
+    await _storage.updateUser(user.id, {'displayName': name});
+    final local = (await _storage.getUser(user.id))!;
+    _setCurrentUser(local);
+    return local;
   }
 
   Future<UserModel> signInWithEmailAndPassword({
@@ -326,8 +321,8 @@ class AuthService {
   }) async {
     _requireBackend();
     try {
-      final cred = await _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
-      final local = await _ensureLocalUser(cred.user!);
+      final response = await _client.auth.signInWithPassword(email: email.trim(), password: password);
+      final local = await _ensureLocalUser(response.user!);
       _setCurrentUser(local);
       return local;
     } catch (e) {
@@ -344,7 +339,6 @@ class AuthService {
   Future<void> updateProfile({String? displayName, String? photoUrl, String? bio}) async {
     final uid = currentUserId;
     if (uid == null) throw AuthException('No user logged in');
-    if (displayName != null) await _auth.currentUser?.updateDisplayName(displayName.trim());
     await _storage.updateUser(uid, {
       if (displayName != null) 'displayName': displayName.trim(),
       if (photoUrl != null) 'photoUrl': photoUrl,
@@ -353,70 +347,84 @@ class AuthService {
     _setCurrentUser(await _storage.getUser(uid));
   }
 
+  /// Changes the password after checking the current one.
   Future<void> updatePassword({required String currentPassword, required String newPassword}) async {
-    final user = _auth.currentUser;
-    if (user == null || user.email == null) throw AuthException('No user logged in');
+    final email = _client.auth.currentUser?.email;
+    if (email == null) throw AuthException('No user logged in');
     if (newPassword.length < minPasswordLength) {
       throw AuthException('Password must be at least $minPasswordLength characters');
     }
     try {
-      await user.reauthenticateWithCredential(
-        EmailAuthProvider.credential(email: user.email!, password: currentPassword),
-      );
-      await user.updatePassword(newPassword);
+      await _client.auth.signInWithPassword(email: email, password: currentPassword);
     } catch (e) {
       final friendly = _friendly(e);
-      if (friendly.message == 'Incorrect email or password') {
-        throw AuthException('Current password is incorrect');
-      }
-      throw friendly;
+      throw friendly.message == 'Incorrect email or password'
+          ? AuthException('Current password is incorrect')
+          : friendly;
+    }
+    await setNewPassword(newPassword);
+  }
+
+  /// Sets a new password; used after opening a password-reset link.
+  Future<void> setNewPassword(String newPassword) async {
+    if (newPassword.length < minPasswordLength) {
+      throw AuthException('Password must be at least $minPasswordLength characters');
+    }
+    try {
+      await _client.auth.updateUser(sb.UserAttributes(password: newPassword));
+    } catch (e) {
+      throw _friendly(e);
     }
   }
 
-  /// Sends a password-reset link to [email].
+  /// Emails a link that opens the app to set a new password.
   Future<void> resetPassword(String email) async {
     _requireBackend();
     try {
-      await _auth.sendPasswordResetEmail(email: email.trim());
-    } on FirebaseAuthException catch (e) {
-      // Don't reveal whether an account exists for this email.
-      if (e.code == 'user-not-found') return;
+      await _client.auth.resetPasswordForEmail(
+        email.trim(),
+        redirectTo: kIsWeb ? null : SupabaseConfig.authRedirectUrl,
+      );
+    } catch (e) {
       throw _friendly(e);
     }
   }
 
   Future<void> signOut() async {
     await _progressSync.flush();
-    await _auth.signOut();
+    await _client.auth.signOut();
   }
 
-  /// Deletes the account, its public profile and this device's copy of it.
-  /// Blog posts, comments and chat messages the user wrote are not removed.
+  /// Deletes the account and everything linked to it (profile, posts,
+  /// comments, messages, follows, notifications, progress backup), and this
+  /// device's copy.
   Future<void> deleteAccount() async {
-    final user = _auth.currentUser;
-    if (user == null) throw AuthException('No user logged in');
+    final uid = currentUserId;
+    if (uid == null) throw AuthException('No user logged in');
+    await _stopSync();
     try {
-      await _progressSync.stop();
-      await _social.unfollowAll(user.uid);
-      await _progressSync.deleteRemote(user.uid);
-      await _profileDoc(user.uid).delete();
-      await user.delete();
+      await _client.rpc('delete_account');
     } catch (e) {
-      throw _friendly(e);
+      throw AuthException('Could not delete your account. Check your connection and try again');
     }
-    await _storage.deleteUser(user.uid);
-    await _storage.deleteCredentials(user.uid);
-    await _storage.deleteFaithJourney(user.uid);
-    await _storage.deleteReadingHabit(user.uid);
+    try {
+      await _client.auth.signOut();
+    } catch (_) {
+      // The account is gone; the local session is cleared either way.
+    }
+    await _storage.deleteUser(uid);
+    await _storage.deleteCredentials(uid);
+    await _storage.deleteFaithJourney(uid);
+    await _storage.deleteReadingHabit(uid);
+    _setCurrentUser(null);
   }
 
-  bool get isEmailVerified => _auth.currentUser?.emailVerified ?? false;
+  bool get isEmailVerified => _client.auth.currentUser?.emailConfirmedAt != null;
 
   void dispose() {
-    _progressSync.stop();
+    _stopSync();
     _authSub?.cancel();
-    _remoteSub?.cancel();
-    _localSub?.cancel();
     _authStateController.close();
+    _passwordRecoveryController.close();
   }
 }

@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../config/theme.dart';
+import '../bible/bible_screen.dart' show openBibleSearch;
+import '../notifications/notifications_screen.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/bible_service.dart';
@@ -49,17 +51,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       appBar: AppBar(
         title: const Text('Faith Mission'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.notifications_outlined),
-            onPressed: () {
-              // Open notifications
-            },
-          ),
+          const NotificationBell(),
           IconButton(
             icon: const Icon(Icons.search),
-            onPressed: () {
-              // Open search
-            },
+            tooltip: 'Search the Bible',
+            onPressed: () => openBibleSearch(context, ref),
           ),
         ],
       ),

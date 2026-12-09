@@ -1,6 +1,6 @@
 # Faith Mission App
 
-A fluid mobile faith mission app built with Flutter. The complete King James Bible is bundled for offline reading; accounts, the blog and the chat rooms are online with Firebase. This app provides a comprehensive platform for believers to grow in their faith journey through daily Bible readings, community discussions, and spiritual growth tracking.
+A fluid mobile faith mission app built with Flutter. The complete King James Bible is bundled for offline reading; accounts, the blog, chat, following and notifications are online with Supabase. This app provides a comprehensive platform for believers to grow in their faith journey through daily Bible readings, community discussions, and spiritual growth tracking.
 
 ## Features
 
@@ -30,7 +30,7 @@ A fluid mobile faith mission app built with Flutter. The complete King James Bib
 
 ### Free features and Bishop access
 
-> **Every feature is free.** The only locked item is skipping the faith-journey ladder straight to Bishop (which unlocks blog posting). In APKs shared directly, users contact the admin to arrange payment, and the admin then grants Bishop in the Firebase console; the Google Play build keeps it locked with no payment instructions. See `docs/firebase-setup.md` and `docs/google-play.md`.
+> **Every feature is free.** The only locked item is skipping the faith-journey ladder straight to Bishop (which unlocks blog posting). In APKs shared directly, users contact the admin to arrange payment, and the admin then grants Bishop in the Supabase dashboard; the Google Play build keeps it locked with no payment instructions. See `docs/supabase-setup.md` and `docs/google-play.md`.
 
 The items below are the original plan and are not implemented:
 
@@ -63,13 +63,13 @@ flutter pub get
 flutter run            # pick a device, or: flutter run -d chrome
 ```
 
-Accounts, blog and chat need a Firebase project: see
-[`docs/firebase-setup.md`](docs/firebase-setup.md). To try everything without
-one, run the local emulators and build against them:
+Accounts, blog, chat, following and notifications need a Supabase project:
+see [`docs/supabase-setup.md`](docs/supabase-setup.md). To try everything
+locally (needs Docker):
 
 ```bash
-firebase emulators:start --project demo-faith-mission --only auth,firestore
-flutter run -d chrome --dart-define=USE_FIREBASE_EMULATOR=true
+supabase start && supabase db reset
+flutter run -d chrome --dart-define=SUPABASE_URL=http://127.0.0.1:54321 --dart-define=SUPABASE_ANON_KEY=<ANON_KEY from supabase status>
 ```
 
 ### Tests
@@ -81,8 +81,9 @@ flutter test
 The tests cover the bundled Bible (all 66 books / 1,189 chapters / 31,102
 verses, lookup and search), accounts and profile sync, the blog and chat
 service, on-device storage, moderation rules, and reading streaks / role
-promotion. The Firestore security rules have separate tests that run on the
-emulator (see `docs/firebase-setup.md`).
+promotion, plus integration tests against a local Supabase (skipped when it
+isn't running). The database's security rules and triggers have their own
+tests: `supabase test db`.
 
 ### Regenerating models
 
@@ -120,19 +121,28 @@ and provides:
 Verse ids are readable: `John.3.16`, `1 John.4.8`.
 
 ### Accounts
-Email-and-password accounts with Firebase Authentication (`AuthService`),
-including password-reset emails. Each account has a public profile at
-`users/{uid}` in Firestore (name, bio, title, role; never the email) and a
-copy on the device for the offline features. Bishop comes automatically at 1,000
-followers, or is granted by the admin in the Firebase console, and syncs to the app.
+Email-and-password accounts with Supabase Auth (`AuthService`), including
+email confirmation and password-reset links that open the app. Each account
+has a public profile row in `profiles` (name, bio, title, role, follower
+count; never the email) and a copy on the device for the offline features.
+Bishop comes automatically at 1,000 followers, or is granted by the admin in
+the Supabase dashboard, and syncs to the app.
 
 ### Blog and chat
-`CommunityService` stores posts, comments, likes and chat messages in
-Firestore and updates screens live. Only Bishops can publish posts; everyone
-signed in can like, comment and chat in four fixed rooms. Members can report
-content (to `reports`, read by the admin in the console) and block people.
-Access is enforced by [`firestore.rules`](firestore.rules), which has its own
-emulator tests in `test/firestore_rules`.
+`CommunityService` stores posts, likes, comments and chat messages in Supabase
+and updates screens live. Only Bishops can publish posts; everyone signed in
+can like, comment and chat in four fixed rooms. Members can report content
+(to `reports`, read by the admin in the dashboard) and block people. Access is
+enforced by row-level security in
+[`supabase/migrations`](supabase/migrations), tested in `supabase/tests`.
+
+### Notifications
+The database creates a notification when someone follows you, comments on
+your post, or writes in a chat room you turned the bell on for (several
+messages in one room are grouped). `InboxService` shows them in the
+Notifications screen with an unread badge, and as phone notifications while
+the app is open or recently used; members choose which in Settings. There is
+no push service, so a fully closed app shows them the next time it opens.
 
 ### Following and Bishop
 Members follow each other from member profile pages (tap an author's name, or
@@ -202,7 +212,9 @@ test/                            # unit tests
 ## Known limitations
 
 - In-app purchases and Google/Apple sign-in are not implemented.
-- Notifications for new followers, comments or messages are not implemented.
+- Phone notifications don't arrive while the app is fully closed (that would
+  need a push service such as Firebase Cloud Messaging); they appear in the
+  Notifications screen when it is opened.
 
 ## License
 

@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/faith_journey_model.dart';
 import '../models/user_model.dart';
@@ -11,13 +11,13 @@ import 'local_storage_service.dart';
 /// Keeps a member's reading progress the same on all their devices.
 ///
 /// The device copy (Hive) stays the working copy, so reading works offline.
-/// It is mirrored to `users/{uid}/private/progress` in Firestore, which only
-/// the member can read (see firestore.rules), and changes from other devices
-/// are merged in live.
+/// It is mirrored to the member's row in the `progress` table, which only they
+/// can read (row-level security), and changes from other devices are merged
+/// in live.
 class ProgressSyncService {
-  ProgressSyncService(this._db, this._storage);
+  ProgressSyncService(this._client, this._storage);
 
-  final FirebaseFirestore _db;
+  final SupabaseClient _client;
   final LocalStorageService _storage;
 
   static const Duration pushDelay = Duration(seconds: 2);
@@ -32,14 +32,13 @@ class ProgressSyncService {
   ];
 
   String? _uid;
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _remoteSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _remoteSub;
   StreamSubscription<FaithJourney?>? _journeySub;
   StreamSubscription<UserModel?>? _userSub;
   Timer? _pushTimer;
-  String? _lastSynced; // JSON of the last state known to match Firestore
+  String? _lastSynced; // JSON of the last state known to match the database
 
-  DocumentReference<Map<String, dynamic>> _doc(String uid) =>
-      _db.collection('users').doc(uid).collection('private').doc('progress');
+  SupabaseQueryBuilder get _table => _client.from('progress');
 
   Future<void> start(String uid) async {
     await stop();
@@ -50,9 +49,10 @@ class ProgressSyncService {
       debugPrint('Progress sync unavailable for now: $e');
     }
     if (_uid != uid) return; // signed out meanwhile
-    _remoteSub = _doc(uid).snapshots().listen(_onRemote, onError: (Object e) {
-      debugPrint('Progress sync error: $e');
-    });
+    _remoteSub = _table.stream(primaryKey: ['user_id']).eq('user_id', uid).listen(
+      (rows) => _onRemote(rows.isEmpty ? null : rows.first),
+      onError: (Object e) => debugPrint('Progress sync error: $e'),
+    );
     _journeySub = _storage.streamFaithJourney(uid).skip(1).listen((_) => _schedulePush());
     _userSub = _storage.streamUser(uid).skip(1).listen((_) => _schedulePush());
   }
@@ -77,8 +77,8 @@ class ProgressSyncService {
     }
   }
 
-  /// Deletes the online copy (used when deleting the account).
-  Future<void> deleteRemote(String uid) => _doc(uid).delete();
+  /// Deletes the online copy.
+  Future<void> deleteRemote(String uid) => _table.delete().eq('user_id', uid);
 
   // ------------------------------------------------------------ syncing
 
@@ -104,8 +104,8 @@ class ProgressSyncService {
   }
 
   Future<void> _initialSync(String uid) async {
-    final snap = await _doc(uid).get();
-    final remote = snap.data();
+    final row = await _table.select('data').eq('user_id', uid).maybeSingle();
+    final remote = row == null ? null : Map<String, dynamic>.from(row['data'] as Map);
     if (remote != null) {
       await _apply(uid, remote, unionLists: true);
     }
@@ -125,18 +125,25 @@ class ProgressSyncService {
     final encoded = jsonEncode(state);
     if (encoded == _lastSynced) return;
     try {
-      await _doc(uid).set({...state, 'updatedAt': FieldValue.serverTimestamp()});
+      await _table.upsert({
+        'user_id': uid,
+        'data': state,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
       _lastSynced = encoded;
     } catch (e) {
       debugPrint('Progress upload failed (will retry on next change): $e');
     }
   }
 
-  Future<void> _onRemote(DocumentSnapshot<Map<String, dynamic>> snap) async {
+  Future<void> _onRemote(Map<String, dynamic>? row) async {
     final uid = _uid;
-    final data = snap.data();
-    if (uid == null || data == null || snap.metadata.hasPendingWrites) return;
-    await _apply(uid, data, unionLists: false);
+    final data = row?['data'];
+    if (uid == null || data is! Map) return;
+    final remote = Map<String, dynamic>.from(data);
+    // Our own upload coming back: nothing to do.
+    if (jsonEncode(remote) == _lastSynced) return;
+    await _apply(uid, remote, unionLists: false);
   }
 
   /// Merges remote progress into the device copy.

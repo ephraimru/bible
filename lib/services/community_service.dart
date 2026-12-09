@@ -1,5 +1,7 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/blog_model.dart';
 import '../models/chat_model.dart';
@@ -7,20 +9,18 @@ import '../models/user_model.dart';
 import 'auth_service.dart';
 
 final communityServiceProvider = Provider<CommunityService>((ref) {
-  return CommunityService(ref.read(firestoreProvider));
+  return CommunityService(ref.read(supabaseClientProvider));
 });
 
 /// The shared, online parts of the app: the blog and the chat rooms.
 ///
-/// Data layout in Firestore (access rules in `firestore.rules`):
-/// - `posts/{postId}`: blog posts; `likedBy` holds the ids of users who liked it
-/// - `posts/{postId}/comments/{commentId}`
-/// - `rooms/{roomId}/messages/{messageId}`: chat messages for the fixed [rooms]
-/// - `reports/{reportId}`: content reported by users, read by the admin only
+/// Tables (see supabase/migrations): `posts`, `post_likes`, `comments`,
+/// `messages`, `reports`. Counters and notifications are maintained by the
+/// database; access is limited by row-level security.
 class CommunityService {
-  CommunityService(this._db);
+  CommunityService(this._client);
 
-  final FirebaseFirestore _db;
+  final SupabaseClient _client;
 
   static const int maxMessageLength = 1000;
   static const int maxCommentLength = 1000;
@@ -60,76 +60,96 @@ class CommunityService {
     return null;
   }
 
-  // ------------------------------------------------------------ helpers
+  // ------------------------------------------------------------ mapping
 
-  /// Converts Firestore values (Timestamps) into the JSON the models expect.
-  static dynamic _toJson(dynamic value) {
-    if (value is Timestamp) return value.toDate().toIso8601String();
-    if (value is Map) return value.map((k, v) => MapEntry(k.toString(), _toJson(v)));
-    if (value is List) return value.map(_toJson).toList();
-    return value;
+  static DateTime? _date(dynamic v) => v == null ? null : DateTime.tryParse(v as String)?.toLocal();
+
+  static BlogPostModel? _post(Map<String, dynamic> r, {List<String> likedBy = const []}) {
+    final category = BlogCategory.values.asNameMap()[r['category']];
+    if (category == null) return null;
+    return BlogPostModel(
+      id: r['id'] as String,
+      title: r['title'] as String,
+      content: r['content'] as String,
+      excerpt: r['excerpt'] as String?,
+      authorId: r['author_id'] as String,
+      authorName: r['author_name'] as String?,
+      category: category,
+      status: BlogPostStatus.values.asNameMap()[r['status']] ?? BlogPostStatus.published,
+      tags: List<String>.from(r['tags'] as List? ?? const []),
+      likes: (r['likes_count'] as num?)?.toInt() ?? 0,
+      comments: (r['comments_count'] as num?)?.toInt() ?? 0,
+      views: (r['views'] as num?)?.toInt() ?? 0,
+      readingTime: (r['reading_time'] as num?)?.toInt() ?? 1,
+      likedBy: likedBy,
+      publishedAt: _date(r['published_at']),
+      createdAt: _date(r['created_at']),
+      updatedAt: _date(r['updated_at']),
+    );
   }
 
-  static Map<String, dynamic> _docJson(DocumentSnapshot<Map<String, dynamic>> doc) {
-    // A just-written server timestamp reads as null until the server confirms
-    // it; the models treat missing dates as "now".
-    final data = doc.data() ?? {};
-    return {..._toJson(data) as Map<String, dynamic>, 'id': doc.id};
-  }
+  static BlogCommentModel _comment(Map<String, dynamic> r) => BlogCommentModel(
+        id: r['id'] as String,
+        postId: r['post_id'] as String,
+        authorId: r['author_id'] as String,
+        authorName: r['author_name'] as String?,
+        content: r['content'] as String,
+        createdAt: _date(r['created_at']),
+      );
 
-  static BlogPostModel? _post(DocumentSnapshot<Map<String, dynamic>> doc) {
-    if (!doc.exists) return null;
-    try {
-      return BlogPostModel.fromJson(_docJson(doc));
-    } catch (_) {
-      return null; // skip malformed records rather than break the list
-    }
-  }
-
-  CollectionReference<Map<String, dynamic>> get _posts => _db.collection('posts');
-  CollectionReference<Map<String, dynamic>> _comments(String postId) =>
-      _posts.doc(postId).collection('comments');
-  CollectionReference<Map<String, dynamic>> _messages(String roomId) =>
-      _db.collection('rooms').doc(roomId).collection('messages');
+  static ChatMessageModel _message(Map<String, dynamic> r) => ChatMessageModel(
+        id: r['id'] as String,
+        roomId: r['room_id'] as String,
+        senderId: r['sender_id'] as String,
+        senderName: r['sender_name'] as String?,
+        type: MessageType.text,
+        content: r['content'] as String,
+        moderationStatus: r['moderation_status'] == 'flagged' ? ModerationStatus.flagged : ModerationStatus.approved,
+        requiresReview: r['requires_review'] == true,
+        createdAt: _date(r['created_at']),
+      );
 
   static String _displayName(UserModel user) =>
       user.chosenTitle != null ? '${user.chosenTitle} ${user.displayName}' : user.displayName;
 
+  List<BlogPostModel> _publishedPosts(List<Map<String, dynamic>> rows) => rows
+      .map((r) => _post(r))
+      .whereType<BlogPostModel>()
+      .where((p) => p.status == BlogPostStatus.published)
+      .toList()
+    ..sort((a, b) => (b.publishedAt ?? DateTime.now()).compareTo(a.publishedAt ?? DateTime.now()));
+
   // --------------------------------------------------------------- blog
 
   /// Newest published posts first, updated live.
-  ///
-  /// Uses a single-field order only, so it works on a new Firebase project
-  /// without creating composite indexes. Unpublished posts are filtered here.
-  Stream<List<BlogPostModel>> watchPosts({int limit = 50}) => _posts
-      .orderBy('publishedAt', descending: true)
+  Stream<List<BlogPostModel>> watchPosts({int limit = 50}) => _client
+      .from('posts')
+      .stream(primaryKey: ['id'])
+      .order('published_at', ascending: false)
       .limit(limit)
-      .snapshots()
-      .map((s) => s.docs
-          .map(_post)
-          .whereType<BlogPostModel>()
-          .where((p) => p.status == BlogPostStatus.published)
-          .toList());
+      .map(_publishedPosts);
 
-  /// One member's posts, newest first (sorted here to avoid needing an index).
-  Stream<List<BlogPostModel>> watchPostsBy(String authorId, {int limit = 50}) => _posts
-      .where('authorId', isEqualTo: authorId)
+  /// One member's posts, newest first.
+  Stream<List<BlogPostModel>> watchPostsBy(String authorId, {int limit = 50}) => _client
+      .from('posts')
+      .stream(primaryKey: ['id'])
+      .eq('author_id', authorId)
+      .order('published_at', ascending: false)
       .limit(limit)
-      .snapshots()
-      .map((s) {
-        final posts = s.docs
-            .map(_post)
-            .whereType<BlogPostModel>()
-            .where((p) => p.status == BlogPostStatus.published)
-            .toList()
-          ..sort((a, b) => (b.publishedAt ?? DateTime.now()).compareTo(a.publishedAt ?? DateTime.now()));
-        return posts;
-      });
+      .map(_publishedPosts);
 
-  Stream<BlogPostModel?> watchPost(String postId) =>
-      _posts.doc(postId).snapshots().map(_post);
+  /// A post with the ids of the members who liked it, updated live.
+  Stream<BlogPostModel?> watchPost(String postId) {
+    final posts = _client.from('posts').stream(primaryKey: ['id']).eq('id', postId);
+    final likes = _client
+        .from('post_likes')
+        .stream(primaryKey: ['post_id', 'user_id'])
+        .eq('post_id', postId)
+        .map((rows) => rows.map((r) => r['user_id'] as String).toList());
+    return _combine(posts, likes, (rows, likedBy) => rows.isEmpty ? null : _post(rows.first, likedBy: likedBy));
+  }
 
-  /// Publishes a post by [author]. Firestore only accepts it from Bishops.
+  /// Publishes a post by [author]. The database only accepts it from Bishops.
   Future<String> createPost({
     required UserModel author,
     required String title,
@@ -139,100 +159,74 @@ class CommunityService {
     List<String> tags = const [],
   }) async {
     final words = content.trim().split(RegExp(r'\s+')).length;
-    final doc = await _posts.add({
-      'title': title.trim(),
-      'content': content.trim(),
-      'excerpt': (excerpt == null || excerpt.trim().isEmpty) ? null : excerpt.trim(),
-      'category': category.name,
-      'tags': tags,
-      'authorId': author.id,
-      'authorName': _displayName(author),
-      'status': BlogPostStatus.published.name,
-      'likedBy': <String>[],
-      'likes': 0,
-      'comments': 0,
-      'views': 0,
-      'readingTime': (words / 200).ceil().clamp(1, 120),
-      'createdAt': FieldValue.serverTimestamp(),
-      'publishedAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
-    return doc.id;
+    final row = await _client
+        .from('posts')
+        .insert({
+          'author_id': author.id,
+          'author_name': _displayName(author),
+          'title': title.trim(),
+          'content': content.trim(),
+          'excerpt': (excerpt == null || excerpt.trim().isEmpty) ? null : excerpt.trim(),
+          'category': category.name,
+          'tags': tags,
+          'reading_time': (words / 200).ceil().clamp(1, 120),
+        })
+        .select('id')
+        .single();
+    return row['id'] as String;
   }
 
-  Future<void> deletePost(String postId) => _posts.doc(postId).delete();
+  Future<void> deletePost(String postId) => _client.from('posts').delete().eq('id', postId);
 
-  Future<void> setPostLiked(String postId, String userId, bool liked) {
-    return _posts.doc(postId).update({
-      'likedBy': liked ? FieldValue.arrayUnion([userId]) : FieldValue.arrayRemove([userId]),
-      'likes': FieldValue.increment(liked ? 1 : -1),
-    });
+  Future<void> setPostLiked(String postId, String userId, bool liked) async {
+    if (liked) {
+      await _client
+          .from('post_likes')
+          .upsert({'post_id': postId, 'user_id': userId}, ignoreDuplicates: true);
+    } else {
+      await _client.from('post_likes').delete().match({'post_id': postId, 'user_id': userId});
+    }
   }
 
   Future<void> recordView(String postId) =>
-      _posts.doc(postId).update({'views': FieldValue.increment(1)});
+      _client.rpc('record_post_view', params: {'p_post_id': postId});
 
   /// Comments on a post, oldest first, updated live.
-  Stream<List<BlogCommentModel>> watchComments(String postId) => _comments(postId)
-      .orderBy('createdAt')
+  Stream<List<BlogCommentModel>> watchComments(String postId) => _client
+      .from('comments')
+      .stream(primaryKey: ['id'])
+      .eq('post_id', postId)
+      .order('created_at')
       .limit(500)
-      .snapshots()
-      .map((s) => s.docs
-          .map((d) {
-            try {
-              return BlogCommentModel.fromJson(_docJson(d));
-            } catch (_) {
-              return null;
-            }
-          })
-          .whereType<BlogCommentModel>()
-          .toList());
+      .map((rows) => rows.map(_comment).toList()
+        ..sort((a, b) => (a.createdAt ?? DateTime.now()).compareTo(b.createdAt ?? DateTime.now())));
 
   Future<void> addComment({
     required String postId,
     required UserModel author,
     required String content,
-  }) async {
-    final batch = _db.batch();
-    batch.set(_comments(postId).doc(), {
-      'postId': postId,
-      'authorId': author.id,
-      'authorName': _displayName(author),
-      'content': content.trim(),
-      'likes': <String>[],
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    batch.update(_posts.doc(postId), {'comments': FieldValue.increment(1)});
-    await batch.commit();
-  }
+  }) =>
+      _client.from('comments').insert({
+        'post_id': postId,
+        'author_id': author.id,
+        'author_name': _displayName(author),
+        'content': content.trim(),
+      });
 
-  Future<void> deleteComment(String postId, String commentId) async {
-    final batch = _db.batch();
-    batch.delete(_comments(postId).doc(commentId));
-    batch.update(_posts.doc(postId), {'comments': FieldValue.increment(-1)});
-    await batch.commit();
-  }
+  Future<void> deleteComment(String postId, String commentId) =>
+      _client.from('comments').delete().eq('id', commentId);
 
   // --------------------------------------------------------------- chat
 
   /// The latest [limit] messages in a room, oldest first, updated live.
-  Stream<List<ChatMessageModel>> watchMessages(String roomId, {int limit = 100}) =>
-      _messages(roomId)
-          .orderBy('createdAt', descending: true)
-          .limit(limit)
-          .snapshots()
-          .map((s) => s.docs
-              .map((d) {
-                try {
-                  return ChatMessageModel.fromJson(_docJson(d));
-                } catch (_) {
-                  return null;
-                }
-              })
-              .whereType<ChatMessageModel>()
-              .toList()
-              .reversed
-              .toList());
+  Stream<List<ChatMessageModel>> watchMessages(String roomId, {int limit = 100}) => _client
+      .from('messages')
+      .stream(primaryKey: ['id'])
+      .eq('room_id', roomId)
+      .order('created_at', ascending: false)
+      .limit(limit)
+      .map((rows) => rows.map(_message).toList()
+        ..sort((a, b) => (a.createdAt ?? DateTime.now()).compareTo(b.createdAt ?? DateTime.now())));
 
   Stream<ChatMessageModel?> watchLastMessage(String roomId) =>
       watchMessages(roomId, limit: 1).map((m) => m.isEmpty ? null : m.last);
@@ -242,45 +236,74 @@ class CommunityService {
     required UserModel sender,
     required String content,
     bool flagged = false,
-  }) async {
-    await _messages(roomId).add({
-      'roomId': roomId,
-      'senderId': sender.id,
-      'senderName': _displayName(sender),
-      'type': MessageType.text.name,
-      'content': content.trim(),
-      'status': MessageStatus.sent.name,
-      'moderationStatus': (flagged ? ModerationStatus.flagged : ModerationStatus.approved).name,
-      'requiresReview': flagged,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-  }
+  }) =>
+      _client.from('messages').insert({
+        'room_id': roomId,
+        'sender_id': sender.id,
+        'sender_name': _displayName(sender),
+        'content': content.trim(),
+        'moderation_status': flagged ? 'flagged' : 'approved',
+        'requires_review': flagged,
+      });
 
   Future<void> deleteMessage(String roomId, String messageId) =>
-      _messages(roomId).doc(messageId).delete();
+      _client.from('messages').delete().eq('id', messageId);
 
   // ------------------------------------------------------------ reports
 
-  /// Files a report for the admin to review in the Firebase console.
+  /// Files a report for the admin to review in the Supabase dashboard.
   Future<void> report({
     required String reporterId,
     required String contentPath,
     required String reason,
     String? authorId,
     String? excerpt,
-  }) async {
-    await _db.collection('reports').add({
-      'reporterId': reporterId,
-      'contentPath': contentPath,
-      'authorId': authorId,
-      'reason': reason,
-      'excerpt': excerpt == null || excerpt.length <= 300 ? excerpt : '${excerpt.substring(0, 300)}…',
-      'status': 'open',
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-  }
+  }) =>
+      _client.from('reports').insert({
+        'reporter_id': reporterId,
+        'content_path': contentPath,
+        'author_id': authorId,
+        'reason': reason,
+        'excerpt': excerpt == null || excerpt.length <= 300 ? excerpt : '${excerpt.substring(0, 300)}…',
+      });
 
+  /// Where a reported item lives (table and id), shown to the admin.
   static String postPath(String postId) => 'posts/$postId';
-  static String commentPath(String postId, String commentId) => 'posts/$postId/comments/$commentId';
-  static String messagePath(String roomId, String messageId) => 'rooms/$roomId/messages/$messageId';
+  static String commentPath(String postId, String commentId) => 'comments/$commentId';
+  static String messagePath(String roomId, String messageId) => 'messages/$messageId';
+
+  // ------------------------------------------------------------ helpers
+
+  /// Emits [combine] of the latest values of [a] and [b] once both have one.
+  static Stream<R> _combine<A, B, R>(Stream<A> a, Stream<B> b, R Function(A, B) combine) {
+    late StreamController<R> controller;
+    StreamSubscription<A>? subA;
+    StreamSubscription<B>? subB;
+    A? lastA;
+    B? lastB;
+    var hasA = false, hasB = false;
+    void emit() {
+      if (hasA && hasB) controller.add(combine(lastA as A, lastB as B));
+    }
+
+    controller = StreamController<R>(
+      onListen: () {
+        subA = a.listen((v) {
+          lastA = v;
+          hasA = true;
+          emit();
+        }, onError: controller.addError);
+        subB = b.listen((v) {
+          lastB = v;
+          hasB = true;
+          emit();
+        }, onError: controller.addError);
+      },
+      onCancel: () async {
+        await subA?.cancel();
+        await subB?.cancel();
+      },
+    );
+    return controller.stream;
+  }
 }

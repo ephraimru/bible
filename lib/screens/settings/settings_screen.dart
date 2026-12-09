@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../config/theme.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/social_service.dart';
 import '../../services/local_storage_service.dart';
 import '../../services/faith_journey_service.dart';
 import '../../services/notification_service.dart';
@@ -186,10 +186,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   children: [
                     SwitchListTile(
                       secondary: const Icon(Icons.messenger, color: Colors.blue),
-                      title: const Text('Chat Notifications'),
-                      subtitle: const Text('Get notified of new messages'),
-                      value: user.boolPref('chatNotifications'),
-                      onChanged: (value) => _updatePreference(user.id, 'chatNotifications', value),
+                      title: const Text('Chat Messages'),
+                      subtitle: const Text('Phone alerts for rooms where you turned the bell on'),
+                      value: user.boolPref('notifyMessages'),
+                      onChanged: (value) => _updatePreference(user.id, 'notifyMessages', value),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.person_add_alt_1, color: Colors.teal),
+                      title: const Text('New Followers'),
+                      subtitle: const Text('Phone alerts when someone follows you'),
+                      value: user.boolPref('notifyFollows'),
+                      onChanged: (value) => _updatePreference(user.id, 'notifyFollows', value),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.mode_comment_outlined, color: Colors.orange),
+                      title: const Text('Comments'),
+                      subtitle: const Text('Phone alerts for comments on your posts'),
+                      value: user.boolPref('notifyComments'),
+                      onChanged: (value) => _updatePreference(user.id, 'notifyComments', value),
                     ),
                     const Divider(),
                     ListTile(
@@ -376,11 +392,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   itemBuilder: (context, index) {
                     final blockedUserId = user.blockedUserIds[index];
                     return ListTile(
-                      title: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                        future: ref.read(firestoreProvider).collection('users').doc(blockedUserId).get(),
-                        builder: (context, snap) => Text(
-                          (snap.data?.data()?['displayName'] as String?) ?? 'Blocked user',
-                        ),
+                      title: FutureBuilder<Map<String, String>>(
+                        future: ref.read(socialServiceProvider).displayNames([blockedUserId]),
+                        builder: (context, snap) => Text(snap.data?[blockedUserId] ?? 'Blocked user'),
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.person_add_alt_1, color: Colors.green),

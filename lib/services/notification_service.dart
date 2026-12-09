@@ -77,36 +77,19 @@ class NotificationService {
         ?.requestNotificationsPermission();
   }
 
-  // Handle notification tap
+  /// Opens a screen when a notification is tapped. Set by the app (router).
+  static void Function(String route)? onOpenRoute;
+
   Future<void> _handleNotificationTap(String? payload) async {
     if (payload == null) return;
-    
-    // Parse payload
     final data = _parsePayload(payload);
-    
-    // Handle different notification types
-    switch (data['type']) {
-      case 'reading_reminder':
-        // Open Bible screen
-        break;
-      case 'milestone':
-        // Open faith journey screen
-        break;
-      case 'role_progress':
-        // Open faith journey screen
-        break;
-      case 'bishop_eligibility':
-        // Open profile or settings
-        break;
-      case 'new_message':
-        // Open chat room
-        break;
-      case 'new_post':
-        // Open blog
-        break;
-      default:
-        break;
-    }
+    final route = data['route'] as String? ??
+        switch (data['type']) {
+          'reading_reminder' || 'daily_verse' => '/bible',
+          'milestone' || 'role_progress' || 'role_promotion' => '/home/faith-journey',
+          _ => '/home',
+        };
+    onOpenRoute?.call(route);
   }
 
   // Parse notification payload
@@ -166,7 +149,7 @@ class NotificationService {
     if (!_initialized) return;
 
     await _notificationsPlugin.show(
-      id: id,
+      id: id == 0 ? DateTime.now().millisecondsSinceEpoch.remainder(1 << 31) : id,
       title: title,
       body: body,
       notificationDetails: notificationDetails,

@@ -9,6 +9,7 @@ import '../../config/theme.dart';
 import '../../models/chat_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/community_service.dart';
+import '../../services/inbox_service.dart';
 import '../../services/local_storage_service.dart';
 import '../../services/moderation_service.dart';
 import '../../widgets/message_bubble.dart';
@@ -225,7 +226,10 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
   Widget build(BuildContext context) {
     final room = _room;
     return Scaffold(
-      appBar: AppBar(title: Text(room?.name ?? 'Chat')),
+      appBar: AppBar(
+        title: Text(room?.name ?? 'Chat'),
+        actions: [if (room != null) _RoomBell(roomId: room.id)],
+      ),
       body: room == null
           ? _buildNotFound(context)
           : Column(
@@ -357,6 +361,42 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Turns notifications for a chat room on or off.
+class _RoomBell extends ConsumerWidget {
+  const _RoomBell({required this.roomId});
+
+  final String roomId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final on = ref.watch(roomSubscriptionsProvider).value?.contains(roomId) ?? false;
+    return IconButton(
+      tooltip: on ? 'Stop notifications for this room' : 'Notify me about new messages',
+      icon: Icon(on ? Icons.notifications_active : Icons.notifications_off_outlined),
+      onPressed: () async {
+        final uid = ref.read(authServiceProvider).currentUserId;
+        if (uid == null) return;
+        try {
+          await ref.read(inboxServiceProvider).setRoomSubscribed(uid, roomId, !on);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(on
+                  ? 'You won\'t be notified about this room'
+                  : 'You\'ll be notified about new messages here'),
+            ));
+          }
+        } catch (_) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not change notifications. Check your connection.')),
+            );
+          }
+        }
+      },
     );
   }
 }

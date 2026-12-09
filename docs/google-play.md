@@ -7,10 +7,10 @@ There are two Android builds:
 | Build | Command | Bishop skip |
 |-------|---------|-------------|
 | Google Play | `flutter build appbundle --release --dart-define=DISTRIBUTION=play` | Locked. No outside-payment instructions (Play's payments policy requires Google Play Billing for in-app features). |
-| Direct APK (shared yourself) | `flutter build apk --release` | Locked; shows the admin email. After payment the admin grants Bishop in the Firebase console. |
+| Direct APK (shared yourself) | `flutter build apk --release` | Locked; shows the admin email. After payment the admin grants Bishop in the Supabase dashboard. |
 
-Both need the Firebase project connected first (see
-[firebase-setup.md](firebase-setup.md)); otherwise sign-in shows "Online
+Both need the Supabase project connected first (see
+[supabase-setup.md](supabase-setup.md)); otherwise sign-in shows "Online
 accounts are not set up in this version yet".
 
 Output: `build/app/outputs/bundle/release/app-release.aab` and
@@ -39,8 +39,8 @@ upload key is ever lost, you can ask Google Play support to reset it.
 
 Members become Bishop automatically at 1,000 followers. After a buyer pays
 (direct APK only), set `role` to `bishop` on their `users/{uid}` document in
-the Firebase console. Step by step:
-[firebase-setup.md → Granting Bishop](firebase-setup.md#2-granting-bishop-after-someone-pays).
+the Supabase dashboard. Step by step:
+[supabase-setup.md → Granting Bishop](supabase-setup.md#2-granting-bishop).
 
 ## Play Console checklist
 
@@ -52,7 +52,7 @@ the Firebase console. Step by step:
    paste the URL in App content → Privacy policy.
 4. **App access:** reviewers can create a free account in the app (email and
    password). Blog posting is limited to Bishops; to let reviewers try it,
-   create a test account, make it a Bishop in the Firebase console, and give
+   create a test account, make it a Bishop in the Supabase dashboard, and give
    its email and password under App access.
 5. **Ads:** No ads.
 6. **Content rating:** complete the questionnaire. Answer "yes" to users
@@ -61,7 +61,7 @@ the Firebase console. Step by step:
    content policy requires.
 7. **Target audience:** 13 and over.
 8. **Data safety:**
-   - Collects data: **Yes**. Shares data with third parties: **No** (Firebase
+   - Collects data: **Yes**. Shares data with third parties: **No** (Supabase
      is a service provider, which Play does not count as sharing).
    - Personal info → **Email address**: collected, required, for *Account
      management*. **Name**: collected, required, for *App functionality*.
