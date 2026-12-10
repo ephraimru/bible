@@ -4,6 +4,13 @@ Faith Mission uses [Supabase](https://supabase.com) for accounts and
 everything shared between members. The Bible, reading and settings also
 work offline on the phone, and progress is backed up to the member's account.
 
+> **Current setup (10 December 2026):** Faith Mission runs in the **imba**
+> project (`asbrzbqgakrkwefycpyw`, Frankfurt), in its own `bible` schema.
+> Steps 2–4 below are already done there, and the app is connected to it.
+> imba's own tables were not changed. Note that imba creates a row in its own
+> `public.profiles` for every new sign-in account, so Faith Mission members
+> also appear there with an empty name.
+
 ## 1. Choose where the Bible database lives
 
 All of Faith Mission's tables are created in their own area called `bible`
