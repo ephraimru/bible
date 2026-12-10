@@ -19,6 +19,15 @@ class SupabaseConfig {
 
   static bool get isConfigured => url.isNotEmpty && anonKey.isNotEmpty;
 
+  /// Faith Mission's tables live in their own schema, so the app can share a
+  /// Supabase project with another app. Must be listed under Project Settings
+  /// > Data API > Exposed schemas.
+  static const String schema = 'bible';
+
+  /// Marks sign-in accounts created by Faith Mission (in the user metadata),
+  /// so deleting a Faith Mission account never deletes another app's account.
+  static const String appTag = 'faith_mission';
+
   /// Where sign-up confirmation and password-reset emails send the user back
   /// to. Must be listed in Supabase > Authentication > URL Configuration.
   static const String authRedirectUrl = 'com.faithmission.app://login-callback';

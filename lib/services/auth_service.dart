@@ -56,9 +56,10 @@ class EmailConfirmationRequired extends AuthException {
 
 /// Accounts with Supabase Auth (email and password).
 ///
-/// Each account has a public profile row in `profiles` (name, title, bio,
-/// role, follower count; never the email), created by the database at
-/// sign-up, and a copy on the device that the offline features use.
+/// Each account has a public profile row in `bible.profiles` (name, title,
+/// bio, role, follower count; never the email), created by the app on first
+/// sign-in, and a copy on the device that the offline features use. Sign-in
+/// accounts may be shared with another app on the same Supabase project.
 ///
 /// Bishop status, follower counts and the paid flag are controlled by the
 /// database (admin or 1,000 followers) and only flow to the device. Name,
@@ -133,11 +134,17 @@ class AuthService {
     await _stopSync();
     _setCurrentUser(await _ensureLocalUser(user));
     _startProfileSync(user.id);
-    unawaited(_progressSync.start(user.id));
+    // Progress rows reference the profile, so start syncing once it exists.
+    final uid = user.id;
+    unawaited(_ensureRemoteProfile(uid).then((_) async {
+      if (_syncingUid == uid) await _progressSync.start(uid);
+    }));
   }
 
   Future<void> _stopSync() async {
     _syncingUid = null;
+    _profileFuture = null;
+    _profileUid = null;
     await _remoteSub?.cancel();
     await _localSub?.cancel();
     _remoteSub = null;
@@ -166,8 +173,45 @@ class AuthService {
     return created;
   }
 
+  /// Creates the member's Faith Mission profile if they don't have one yet:
+  /// on first sign-in, or when someone who already has an account in another
+  /// app on the same Supabase project signs in here.
+  Future<void> _ensureRemoteProfile(String uid) {
+    // Sign-up, sign-in and the session listener all ask for this at once;
+    // share one request instead of racing.
+    if (_profileUid == uid && _profileFuture != null) return _profileFuture!;
+    _profileUid = uid;
+    return _profileFuture = _createRemoteProfile(uid).then((ok) {
+      if (!ok && _profileUid == uid) _profileFuture = null; // retry next time
+    });
+  }
+
+  String? _profileUid;
+  Future<void>? _profileFuture;
+
+  Future<bool> _createRemoteProfile(String uid) async {
+    try {
+      final existing = await _client.from('profiles').select('id').eq('id', uid).maybeSingle();
+      if (existing != null) return true;
+      final local = await _storage.getUser(uid);
+      await _client.from('profiles').upsert({
+        'id': uid,
+        'display_name': (local?.displayName.trim().isNotEmpty ?? false)
+            ? local!.displayName.trim()
+            : (_client.auth.currentUser?.email ?? 'Member').split('@').first,
+        if (local?.bio != null) 'bio': local!.bio,
+        if (local?.chosenTitle != null) 'chosen_title': local!.chosenTitle,
+      }, onConflict: 'id', ignoreDuplicates: true); // another device may have just created it
+      return true;
+    } catch (e) {
+      debugPrint('Could not create profile: $e');
+      return false;
+    }
+  }
+
   void _startProfileSync(String uid) {
     _syncingUid = uid;
+    unawaited(_ensureRemoteProfile(uid));
 
     // Database -> device
     _remoteSub = _client
@@ -298,7 +342,7 @@ class AuthService {
       response = await _client.auth.signUp(
         email: email.trim(),
         password: password,
-        data: {'display_name': name},
+        data: {'display_name': name, 'app': SupabaseConfig.appTag},
         emailRedirectTo: kIsWeb ? null : SupabaseConfig.authRedirectUrl,
       );
     } catch (e) {
@@ -310,6 +354,7 @@ class AuthService {
     }
     await _ensureLocalUser(user, displayName: name);
     await _storage.updateUser(user.id, {'displayName': name});
+    await _ensureRemoteProfile(user.id);
     final local = (await _storage.getUser(user.id))!;
     _setCurrentUser(local);
     return local;
@@ -323,6 +368,7 @@ class AuthService {
     try {
       final response = await _client.auth.signInWithPassword(email: email.trim(), password: password);
       final local = await _ensureLocalUser(response.user!);
+      await _ensureRemoteProfile(response.user!.id);
       _setCurrentUser(local);
       return local;
     } catch (e) {

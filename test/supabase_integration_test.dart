@@ -11,6 +11,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:faith_mission_app/config/supabase_config.dart';
 import 'package:faith_mission_app/models/blog_model.dart';
 import 'package:faith_mission_app/models/faith_journey_model.dart';
 import 'package:faith_mission_app/models/user_model.dart';
@@ -35,6 +36,7 @@ sb.SupabaseClient _client([String? key]) => sb.SupabaseClient(
       _url,
       key ?? _anon,
       authOptions: const sb.AuthClientOptions(authFlowType: sb.AuthFlowType.implicit),
+      postgrestOptions: const sb.PostgrestClientOptions(schema: SupabaseConfig.schema),
     );
 
 Future<bool> _supabaseRunning() async {
@@ -52,14 +54,16 @@ Future<bool> _supabaseRunning() async {
 final _run = DateTime.now().millisecondsSinceEpoch;
 String _email(String name) => '$name.$_run@example.com';
 
-/// Signs up a member on its own client and returns it with their id.
+/// Signs up a member on its own client (with their Faith Mission profile, as
+/// the app creates it) and returns it with their id.
 Future<(sb.SupabaseClient, String)> _member(String name) async {
   final client = _client();
   final res = await client.auth.signUp(
     email: _email(name),
     password: 'test-password-1',
-    data: {'display_name': name},
+    data: {'display_name': name, 'app': SupabaseConfig.appTag},
   );
+  await client.from('profiles').upsert({'id': res.user!.id, 'display_name': name}, onConflict: 'id', ignoreDuplicates: true);
   return (client, res.user!.id);
 }
 
@@ -137,6 +141,25 @@ void main() {
       auth.dispose();
     });
 
+    live('someone with an account from the other app on this project gets a fresh profile, and keeps that account', () async {
+      // Created outside Faith Mission (no app tag), e.g. by Gohamba's app.
+      final created = await admin.auth.admin.createUser(sb.AdminUserAttributes(
+        email: _email('gohamba-user'), password: 'other-app-pass', emailConfirm: true));
+      final uid = created.user!.id;
+      expect(await admin.from('profiles').select().eq('id', uid), isEmpty);
+
+      final auth = AuthService(client: _client(), localStorageService: storage, isBackendConfigured: true);
+      await auth.signInWithEmailAndPassword(email: _email('gohamba-user'), password: 'other-app-pass');
+      final row = await admin.from('profiles').select().eq('id', uid).single();
+      expect(row['role'], 'believer');
+
+      await auth.deleteAccount();
+      expect(await admin.from('profiles').select().eq('id', uid), isEmpty);
+      final stillThere = await admin.auth.admin.getUserById(uid);
+      expect(stillThere.user?.id, uid, reason: 'the other app keeps its sign-in account');
+      auth.dispose();
+    });
+
     live('deleting the account removes it and its data', () async {
       final auth = AuthService(client: _client(), localStorageService: storage, isBackendConfigured: true);
       final user = await auth.signUpWithEmailAndPassword(
@@ -145,6 +168,11 @@ void main() {
       final rows = await admin.from('profiles').select().eq('id', user.id);
       expect(rows, isEmpty);
       expect(await storage.getUser(user.id), isNull);
+      // Created by Faith Mission, so the sign-in account is deleted too.
+      expect(
+        () => admin.auth.admin.getUserById(user.id),
+        throwsA(isA<sb.AuthException>()),
+      );
       auth.dispose();
     });
   });

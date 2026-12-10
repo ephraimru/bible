@@ -20,6 +20,7 @@ Future<void> _initSupabase() async {
   await Supabase.initialize(
     url: SupabaseConfig.isConfigured ? SupabaseConfig.url : 'https://not-configured.invalid',
     anonKey: SupabaseConfig.isConfigured ? SupabaseConfig.anonKey : 'not-configured',
+    postgrestOptions: const PostgrestClientOptions(schema: SupabaseConfig.schema),
   );
 }
 

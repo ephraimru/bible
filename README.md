@@ -63,7 +63,9 @@ flutter pub get
 flutter run            # pick a device, or: flutter run -d chrome
 ```
 
-Accounts, blog, chat, following and notifications need a Supabase project:
+Accounts, blog, chat, following and notifications need a Supabase project.
+All tables live in their own `bible` schema, so the app can have its own
+project or share an existing one without touching that project's tables:
 see [`docs/supabase-setup.md`](docs/supabase-setup.md). To try everything
 locally (needs Docker):
 

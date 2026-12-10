@@ -1,14 +1,17 @@
 -- Database tests: run with `supabase test db`.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+set search_path = bible, extensions, public;
+select plan(51);
 
 -- Test members ------------------------------------------------------------
 insert into auth.users (id, email, raw_user_meta_data, aud, role)
 values
-  ('00000000-0000-0000-0000-00000000000a', 'ruth@example.com', '{"display_name":"Ruth"}', 'authenticated', 'authenticated'),
-  ('00000000-0000-0000-0000-00000000000b', 'paul@example.com', '{"display_name":"Paul"}', 'authenticated', 'authenticated'),
-  ('00000000-0000-0000-0000-00000000000c', 'naomi@example.com', '{}', 'authenticated', 'authenticated');
+  ('00000000-0000-0000-0000-00000000000a', 'ruth@example.com', '{"display_name":"Ruth","app":"faith_mission"}', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-00000000000b', 'paul@example.com', '{"display_name":"Paul","app":"faith_mission"}', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-00000000000c', 'naomi@example.com', '{}', 'authenticated', 'authenticated'),
+  -- someone who only signed up through the other app on this project
+  ('00000000-0000-0000-0000-00000000000d', 'other@example.com', '{}', 'authenticated', 'authenticated');
 
 create function pg_temp.act_as(uid uuid) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
@@ -18,13 +21,30 @@ create function pg_temp.as_admin() returns void language sql as $$
   reset role;
 $$;
 
--- Profiles ---------------------------------------------------------------
-select is((select display_name from profiles where id = '00000000-0000-0000-0000-00000000000a'), 'Ruth',
-  'sign-up creates a profile with the chosen name');
-select is((select display_name from profiles where id = '00000000-0000-0000-0000-00000000000c'), 'naomi',
-  'a missing name falls back to the email prefix');
-select is((select role from profiles where id = '00000000-0000-0000-0000-00000000000a'), 'believer',
-  'new members start as Believers');
+-- Shared project ----------------------------------------------------------
+select is((select count(*)::int from information_schema.tables
+            where table_schema = 'public' and table_name in ('profiles', 'posts', 'messages', 'notifications', 'follows')),
+  0, 'nothing is created in the shared public schema');
+select is((select count(*)::int from profiles where id::text like '00000000-0000-0000-0000-00000000000%'), 0,
+  'signing up to another app on the project creates no Faith Mission profile');
+
+-- Profiles (the app creates them on first sign-in) -------------------------
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000a');
+select lives_ok($$ insert into profiles (id, display_name, role, followers_count, can_post_on_blog)
+                   values ('00000000-0000-0000-0000-00000000000a', 'Ruth', 'bishop', 5000, true) $$,
+  'a member creates their own profile');
+select is((select array[role, followers_count::text, can_post_on_blog::text] from profiles
+            where id = '00000000-0000-0000-0000-00000000000a'),
+  array['believer', '0', 'false'], 'it always starts as a Believer with nothing unlocked');
+select throws_ok($$ insert into profiles (id, display_name) values ('00000000-0000-0000-0000-00000000000b', 'Fake Paul') $$,
+  '42501', null, 'nobody can create a profile for someone else');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000b');
+insert into profiles (id, display_name) values ('00000000-0000-0000-0000-00000000000b', 'Paul');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000c');
+insert into profiles (id, display_name) values ('00000000-0000-0000-0000-00000000000c', 'naomi');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000d');
+insert into profiles (id, display_name) values ('00000000-0000-0000-0000-00000000000d', 'Other');
+select pg_temp.as_admin();
 select ok(not exists (select 1 from information_schema.columns where table_name = 'profiles' and column_name = 'email'),
   'profiles never hold the email');
 
@@ -151,6 +171,20 @@ select is((select count(*)::int from reports), 0, 'members cannot read reports')
 select lives_ok($$ insert into progress (data) values ('{"journey":{"consecutiveDays":3}}') $$, 'members save their progress');
 select pg_temp.act_as('00000000-0000-0000-0000-00000000000b');
 select is((select count(*)::int from progress), 0, 'nobody else can read it');
+
+-- Account deletion ----------------------------------------------------------------
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000d');
+select lives_ok($$ select delete_account() $$, 'a member deletes their Faith Mission account');
+select pg_temp.as_admin();
+select ok(not exists (select 1 from profiles where id = '00000000-0000-0000-0000-00000000000d')
+          and exists (select 1 from auth.users where id = '00000000-0000-0000-0000-00000000000d'),
+  'their Faith Mission data is gone, but a sign-in made by the other app is kept');
+select pg_temp.act_as('00000000-0000-0000-0000-00000000000a');
+select delete_account();
+select pg_temp.as_admin();
+select ok(not exists (select 1 from auth.users where id = '00000000-0000-0000-0000-00000000000a')
+          and not exists (select 1 from posts where author_id = '00000000-0000-0000-0000-00000000000a'),
+  'a sign-in created by Faith Mission is deleted with everything linked to it');
 
 select * from finish();
 rollback;

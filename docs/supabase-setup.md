@@ -4,31 +4,65 @@ Faith Mission uses [Supabase](https://supabase.com) for accounts and
 everything shared between members. The Bible, reading and settings also
 work offline on the phone, and progress is backed up to the member's account.
 
-## 1. Create the project (about 10 minutes)
+## 1. Choose where the Bible database lives
 
-1. Sign up at https://supabase.com and click **New project**. Name it
-   `faith-mission`, choose a strong database password (keep it somewhere
-   safe), and pick the region closest to your members. The **Free** plan is
-   enough to start.
-2. **Create the database:** open **SQL Editor** → **New query**, paste the
-   whole of [`supabase/migrations/20261209000000_faith_mission.sql`](../supabase/migrations/20261209000000_faith_mission.sql)
+All of Faith Mission's tables are created in their own area called `bible`
+(a Postgres *schema*). The same setup file works in either place:
+
+- **A. Its own Supabase project named "Bible"** (fully separate). The free
+  plan allows **two active projects**. If you already have two (for example
+  Imba and Gohamba), pause one you are not using (its Project Settings →
+  General → **Pause project**; paused projects don't count) or upgrade to Pro.
+- **B. Inside an existing project such as Gohamba.** Supabase gives each
+  project exactly one database, and its sign-in, data API and live chat only
+  work with that one, so a second database inside Gohamba could not be used
+  by the app. Instead Faith Mission gets its own `bible` area in Gohamba's
+  database. Gohamba's own tables are not touched, and Faith Mission cannot
+  see them.
+
+## 2. Set it up (about 10 minutes)
+
+1. **Choice A only:** at https://supabase.com click **New project**, name it
+   `Bible`, choose a strong database password (keep it somewhere safe), pick
+   the region closest to your members. **Free** is enough to start.
+   **Choice B:** just open the Gohamba project.
+2. **Create the tables:** open **SQL Editor** → **New query**, paste the
+   whole of [`supabase/migrations/20261210000000_faith_mission_bible_schema.sql`](../supabase/migrations/20261210000000_faith_mission_bible_schema.sql)
    and click **Run**. It should finish with "Success. No rows returned".
    (Developers can instead run `supabase link` and `supabase db push`.)
-3. **Email links:** Authentication → **URL Configuration** → under
+3. **Let the app reach them:** Project Settings → **Data API** → under
+   **Exposed schemas** add `bible` and click **Save**. Without this the app
+   gets "Invalid schema: bible".
+4. **Email links:** Authentication → **URL Configuration** → under
    **Redirect URLs** click **Add URL** and add
    `com.faithmission.app://login-callback`. Sign-up confirmations and
-   password resets then open the app.
-4. **Email confirmation** (Authentication → Sign In / Providers → Email):
+   password resets then open the app. (In Gohamba, leave the existing Site
+   URL and redirect URLs as they are; this only adds one.)
+5. **Email confirmation** (Authentication → Sign In / Providers → Email):
    - On (the default): new members confirm their email before they can log
      in. The app tells them to check their inbox.
    - Off: members can use the app straight after signing up.
-5. **Send the developer two values** from Project Settings → **API**
+6. **Send the developer two values** from Project Settings → **API**
    (both are public and safe to share):
    - **Project URL** (looks like `https://abcd1234.supabase.co`)
    - **Publishable key** (or the **anon public** key)
 
    They go into `lib/config/supabase_config.dart`; the next app build then
    connects to your project.
+
+### If you chose B (sharing Gohamba)
+
+- **Sign-in accounts are shared.** Someone who already has a Gohamba
+  account can log in to Faith Mission with the same email and password (they
+  get a fresh Faith Mission profile), and the other way round. Accounts
+  created from Faith Mission are tagged `"app": "faith_mission"`.
+- **Deleting an account in Faith Mission** removes their Faith Mission data.
+  It only deletes the sign-in account itself if it was created from Faith
+  Mission, so Gohamba users never lose their Gohamba login.
+- **Emails** (confirmation, password reset) use Gohamba's email templates and
+  sender. Word them so they suit both apps.
+- **Free-plan limits** (database size, email rate, monthly active users)
+  are shared by both apps.
 
 ### Important limits on the free plan
 
@@ -39,30 +73,30 @@ work offline on the phone, and progress is backed up to the member's account.
 - **Pausing:** free projects are paused after a week without any activity.
   Resume it from the dashboard if that happens, or upgrade before launch.
 
-## 2. Granting Bishop
+## 3. Granting Bishop
 
 Members become Bishop **automatically when they reach 1,000 followers**. To
 grant it yourself (for example after someone pays to skip the ladder):
 
 1. Authentication → **Users**: search for the member's email and copy their
    **UID**.
-2. **Table Editor** → `profiles` → find the row with that `id`.
+2. **Table Editor** → choose schema `bible` at the top → `profiles` → find the row with that `id`.
 3. Change `role` to `bishop` and save.
 
 The member's app switches to Bishop within seconds. Set `role` back to
 `believer` to undo. Members can never change this themselves; the database
 rejects it.
 
-## 3. Moderation
+## 4. Moderation
 
-- **Reports:** Table Editor → `reports`. Each has the reason, a short excerpt,
+- **Reports:** Table Editor → schema `bible` → `reports`. Each has the reason, a short excerpt,
   the author's id and `content_path`, which says where the item is, e.g.
   `messages/<id>`, `comments/<id>` or `posts/<id>`.
 - **Removing content:** open that table, find the row by `id` and delete it.
 - **Banning someone:** Authentication → Users → the member → **Ban user**,
   or delete the user, which also deletes everything they posted.
 
-## 4. What's in the database
+## 5. What's in the `bible` schema
 
 | Table | What |
 |---|---|
